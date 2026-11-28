@@ -5,6 +5,7 @@ import type {
   SourcePage,
   Answers,
 } from "@lifekit/core";
+import { notifyRunChange } from "./runSync";
 export type Health = {
   desktop: boolean;
   dataLocation: string;
@@ -36,6 +37,8 @@ export async function request<T>(
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "요청에 실패했습니다.");
+  if (options?.method && options.method !== "GET" && url.startsWith("/runs"))
+    notifyRunChange();
   return data;
 }
 export const api = {
@@ -48,6 +51,7 @@ export const api = {
       body: JSON.stringify(pack),
     }),
   runs: () => request<RunView[]>("/runs"),
+  run: (id: string) => request<RunView>(`/runs/${encodeURIComponent(id)}`),
   document: (id: string) => request<DocumentView>(`/documents/${id}`),
   createRun: (recordId: string, name: string, answers: Answers) =>
     request<RunView>("/runs", {

@@ -2,8 +2,12 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 const executable = path.resolve(
-  process.argv[2] || "release/win-unpacked/LifeKit.exe",
+  process.argv.slice(2).find((value) => value !== "--memo") ||
+    "release/win-unpacked/LifeKit.exe",
 );
+const smokeFlag = process.argv.includes("--memo")
+  ? "--lifekit-memo-smoke"
+  : "--lifekit-smoke-test";
 if (!existsSync(executable))
   throw new Error("EXE가 없습니다. npm run desktop:dist를 먼저 실행하세요.");
 mkdirSync("test-results", { recursive: true });
@@ -12,7 +16,7 @@ const report = path.join(directory, "report.json");
 const child = spawn(
   executable,
   [
-    "--lifekit-smoke-test",
+    smokeFlag,
     `--lifekit-smoke-dir=${directory}`,
     `--lifekit-smoke-report=${report}`,
   ],
@@ -35,7 +39,7 @@ const restartReport = path.join(directory, "restart-report.json");
 const restarted = spawn(
   executable,
   [
-    "--lifekit-smoke-test",
+    smokeFlag,
     `--lifekit-smoke-dir=${directory}`,
     `--lifekit-smoke-report=${restartReport}`,
   ],

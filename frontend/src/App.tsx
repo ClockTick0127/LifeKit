@@ -30,6 +30,7 @@ import {
   Save,
   Trash2,
   AlertCircle,
+  StickyNote,
 } from "lucide-react";
 import { ReactFlow, Background, Controls, MarkerType } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -45,6 +46,7 @@ import {
 } from "@lifekit/core";
 import { api, downloadJSON, type Health, type DocumentView } from "./api";
 import ScenarioCreator from "./ScenarioCreator";
+import { subscribeRunChanges } from "./runSync";
 
 type Page = "home" | "guides" | "studio" | "settings" | "run";
 const today = () => new Date().toLocaleDateString("sv-SE");
@@ -237,6 +239,25 @@ export default function App() {
     refresh()
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
+  }, []);
+  useEffect(() => {
+    // Refresh only runs so another window cannot overwrite an unsaved studio draft.
+    const refreshRuns = () => {
+      api
+        .runs()
+        .then(setRuns)
+        .catch((e) => setError(e.message));
+    };
+    const unsubscribe = subscribeRunChanges(refreshRuns);
+    const unsubscribeOpen = window.lifeKitDesktop?.onOpenRun((runId) => {
+      setActiveId(runId);
+      setPage("run");
+      refreshRuns();
+    });
+    return () => {
+      unsubscribe();
+      unsubscribeOpen?.();
+    };
   }, []);
   useEffect(() => {
     if (!toast) return;
@@ -674,6 +695,14 @@ export default function App() {
                     }
                   }}
                   busy={busy}
+                  onMemo={
+                    window.lifeKitDesktop
+                      ? () =>
+                          void action(async () => {
+                            await window.lifeKitDesktop!.openMemo(active.id);
+                          })
+                      : undefined
+                  }
                   onChange={(taskId, body) =>
                     void action(async () => {
                       updateRun(await api.task(active.id, taskId, body));
@@ -1093,6 +1122,7 @@ function RunWorkspace({
   onBack,
   onUpgrade,
   onRepeat,
+  onMemo,
 }: {
   run: RunView;
   busy: boolean;
@@ -1101,6 +1131,7 @@ function RunWorkspace({
   onBack: () => void;
   onUpgrade: () => void;
   onRepeat: () => void;
+  onMemo?: () => void;
 }) {
   const [selected, setSelected] = useState(run.plan[0]?.id),
     [filter, setFilter] = useState("all"),
@@ -1130,6 +1161,16 @@ function RunWorkspace({
           <p>{run.pack.description}</p>
         </div>
         <div className="button-group">
+          {onMemo && (
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={onMemo}
+            >
+              <StickyNote size={16} />
+              메모 창으로 띄우기
+            </button>
+          )}
           <button
             className="button secondary"
             disabled={busy}

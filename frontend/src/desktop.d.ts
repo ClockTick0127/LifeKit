@@ -1,0 +1,15 @@
+export type MemoWindowState = { expanded: boolean; pinned: boolean };
+
+declare global {
+  interface Window {
+    lifeKitDesktop?: {
+      openMemo(runId: string): Promise<void>;
+      memoState(): Promise<MemoWindowState>;
+      expandMemo(expanded: boolean): Promise<MemoWindowState>;
+      pinMemo(pinned: boolean): Promise<MemoWindowState>;
+      showMain(): Promise<MemoWindowState>;
+      closeMemo(): void;
+      onOpenRun(callback: (runId: string) => void): () => void;
+    };
+  }
+}

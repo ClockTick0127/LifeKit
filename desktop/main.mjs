@@ -3,12 +3,15 @@ import { mkdirSync, existsSync, copyFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { startDesktopBackend } from "../desktop-dist/backend.mjs";
 import { smokeTest } from "./smoke.mjs";
+import { installMemoWindows } from "./memo-window.mjs";
+import { memoSmokeTest } from "./memo-smoke.mjs";
 
 const argument = (name) =>
   process.argv
     .find((value) => value.startsWith(`${name}=`))
     ?.slice(name.length + 1);
-const smoke = process.argv.includes("--lifekit-smoke-test");
+const memoSmoke = process.argv.includes("--lifekit-memo-smoke");
+const smoke = process.argv.includes("--lifekit-smoke-test") || memoSmoke;
 const smokeDirectory = argument("--lifekit-smoke-dir");
 app.setName("LifeKit");
 app.setPath(
@@ -58,11 +61,14 @@ if (!app.requestSingleInstanceLock()) {
         configPath,
         frontendPath: path.join(root, "frontend", "dist"),
       });
+      let smokeResult;
       if (smoke) {
-        const result = await smokeTest(backend.url, userData);
+        smokeResult = await smokeTest(backend.url, userData);
+      }
+      if (smoke && !memoSmoke) {
         const reportPath = argument("--lifekit-smoke-report");
         if (reportPath)
-          writeFileSync(reportPath, JSON.stringify(result, null, 2));
+          writeFileSync(reportPath, JSON.stringify(smokeResult, null, 2));
         await backend.close();
         app.exit(0);
         return;
@@ -109,7 +115,16 @@ if (!app.requestSingleInstanceLock()) {
         backgroundColor: "#f7f8fa",
         show: false,
         icon: path.join(root, "desktop", "assets", "lifekit.png"),
-        webPreferences: preferences,
+        webPreferences: {
+          ...preferences,
+          preload: path.join(root, "desktop", "preload.cjs"),
+        },
+      });
+      const memoWindows = installMemoWindows({
+        mainWindow,
+        baseURL: backend.url,
+        root,
+        hidden: memoSmoke,
       });
       restrictNavigation(mainWindow);
       mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -191,19 +206,41 @@ if (!app.requestSingleInstanceLock()) {
                     title: "LifeKit",
                     message: `LifeKit ${app.getVersion()}`,
                     detail:
-                    "상황별 실행 순서와 체크리스트를 관리하는 로컬 도구\n데이터는 이 PC의 사용자 폴더에 저장됩니다.",
+                      "상황별 실행 순서와 체크리스트를 관리하는 로컬 도구\n데이터는 이 PC의 사용자 폴더에 저장됩니다.",
                   }),
               },
             ],
           },
         ]),
       );
-      mainWindow.once("ready-to-show", () => mainWindow.show());
+      mainWindow.once("ready-to-show", () => {
+        if (!memoSmoke) mainWindow.show();
+      });
       mainWindow.on("closed", () => {
         mainWindow = undefined;
-      for (const window of BrowserWindow.getAllWindows()) window.close();
+        for (const window of BrowserWindow.getAllWindows()) window.close();
       });
       await mainWindow.loadURL(backend.url);
+      if (memoSmoke) {
+        const checks = await memoSmokeTest({
+          mainWindow,
+          memoWindows,
+          baseURL: backend.url,
+          userData,
+        });
+        const reportPath = argument("--lifekit-smoke-report");
+        if (reportPath)
+          writeFileSync(
+            reportPath,
+            JSON.stringify(
+              { ...smokeResult, memoWindowChecks: checks },
+              null,
+              2,
+            ),
+          );
+        await backend.close();
+        app.exit(0);
+      }
     })
     .catch(async (error) => {
       const reportPath = argument("--lifekit-smoke-report");
