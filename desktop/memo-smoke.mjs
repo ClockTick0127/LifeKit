@@ -8,8 +8,16 @@ export async function memoSmokeTest({
   memoWindows,
   baseURL,
   userData,
+  getTray,
+  restarted,
 }) {
-  const evaluate = (window, code) => window.webContents.executeJavaScript(code);
+  const evaluate = async (window, code) => {
+    try {
+      return await window.webContents.executeJavaScript(code);
+    } catch (error) {
+      throw new Error(`Renderer check failed: ${code}`, { cause: error });
+    }
+  };
   const waitFor = async (condition, label) => {
     const deadline = Date.now() + 12000;
     while (Date.now() < deadline) {
@@ -20,15 +28,28 @@ export async function memoSmokeTest({
   };
   const visible = (window, expression, label) =>
     waitFor(() => evaluate(window, expression), label);
-  const click = (window, selector) =>
-    evaluate(
+  const clickWhenReady = (window, find, label) =>
+    visible(
       window,
-      `document.querySelector(${JSON.stringify(selector)}).click()`,
+      `(() => {
+      const element = ${find};
+      if (!element || element.disabled) return false;
+      element.click();
+      return true;
+    })()`,
+      label,
+    );
+  const click = (window, selector) =>
+    clickWhenReady(
+      window,
+      `document.querySelector(${JSON.stringify(selector)})`,
+      selector,
     );
   const findButton = (window, text) =>
-    evaluate(
+    clickWhenReady(
       window,
-      `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes(${JSON.stringify(text)})).click()`,
+      `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes(${JSON.stringify(text)}))`,
+      text,
     );
 
   await visible(
@@ -54,6 +75,13 @@ export async function memoSmokeTest({
   );
   assert.equal(memo.getBounds().height, 96);
   assert.equal(memo.isAlwaysOnTop(), true);
+  assert.equal(
+    await evaluate(
+      memo,
+      "document.querySelector('.memo-drag span').textContent",
+    ),
+    "체크리스트",
+  );
   assert.equal(await evaluate(memo, "typeof require"), "undefined");
   writeFileSync(
     path.join(userData, "memo-collapsed.png"),
@@ -189,8 +217,53 @@ export async function memoSmokeTest({
     "document.querySelector('.memo-folded-heading > span')?.textContent.startsWith('1/')",
     "다시 연 메모 기록 유지",
   );
-  await click(reopened, '[aria-label="메모 닫기"]');
-  await waitFor(() => memoWindows.size === 0, "검사 정리");
+
+  // Test the actual close event without covering the user's desktop.
+  mainWindow.setOpacity(0);
+  reopened.setOpacity(0);
+  mainWindow.showInactive();
+  reopened.showInactive();
+  await findButton(mainWindow, "설정 및 데이터");
+  const select = "document.querySelector('.desktop-close-settings select')";
+  const expectBehavior = (value) =>
+    visible(
+      mainWindow,
+      `${select}?.value === '${value}' && !${select}.disabled`,
+      "저장된 종료 설정",
+    );
+  const chooseBehavior = async (value) => {
+    await evaluate(
+      mainWindow,
+      `{
+      const input = ${select};
+      input.value = ${JSON.stringify(value)};
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }`,
+    );
+    await expectBehavior(value);
+  };
+  await expectBehavior(restarted ? "tray" : "quit");
+  if (!restarted) await chooseBehavior("tray");
+
+  mainWindow.close();
+  await waitFor(() => Boolean(getTray()), "시스템 트레이 아이콘 생성");
+  assert.equal(mainWindow.isVisible(), false);
+  assert.equal(reopened.isVisible(), true);
+  await click(reopened, '[aria-label="체크리스트 펼치기"]');
+  await visible(
+    reopened,
+    "document.querySelector('input')?.checked",
+    "트레이 상태에서 체크리스트 사용",
+  );
+  getTray().emit("click");
+  assert.equal(mainWindow.isVisible(), true);
+  assert.equal(getTray(), undefined);
+
+  if (restarted) await chooseBehavior("quit");
+  else {
+    mainWindow.close();
+    await waitFor(() => Boolean(getTray()), "트레이 메뉴로 종료 준비");
+  }
 
   return [
     "isolated preload and frameless collapsed window",
@@ -203,5 +276,8 @@ export async function memoSmokeTest({
     "reuse existing memo and preserve state on reload",
     "independent windows for separate runs",
     "close and reopen without losing saved progress",
+    "default and persisted close behavior through the settings screen",
+    "close to tray while keeping the checklist usable, then restore from tray",
+    restarted ? "quit on main window close" : "quit from the tray menu",
   ];
 }

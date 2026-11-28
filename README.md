@@ -17,7 +17,7 @@
 
 ## Windows EXE로 사용
 
-`release/LifeKit-0.3.0-Portable-x64.exe`를 더블클릭하면 설치 없이 앱 창이 열립니다. 자주 사용하는 경우 `release/LifeKit-Setup-0.3.0-x64.exe`로 설치하고 바탕화면의 LifeKit 바로가기를 사용하세요. **완성된 EXE를 사용하는 PC에는 Node.js·npm·브라우저·DB 서버를 따로 설치할 필요가 없습니다.** Windows 10/11 64비트를 대상으로 합니다.
+`release/LifeKit-0.3.1-Portable-x64.exe`를 더블클릭하면 설치 없이 앱 창이 열립니다. 자주 사용하는 경우 `release/LifeKit-Setup-0.3.1-x64.exe`로 설치하고 바탕화면의 LifeKit 바로가기를 사용하세요. **완성된 EXE를 사용하는 PC에는 Node.js·npm·브라우저·DB 서버를 따로 설치할 필요가 없습니다.** Windows 10/11 64비트를 대상으로 합니다.
 
 Electron이 앱 창과 런타임을 포함합니다. 앱을 실행하면 내부 백엔드가 비어 있는 로컬 포트에서 자동 시작하고, 종료하면 서버도 종료합니다. 다른 프로그램이 4310번 포트를 사용해도 EXE 실행에는 영향을 주지 않습니다. 중복 실행은 기존 창으로 연결합니다.
 
@@ -35,20 +35,27 @@ EXE의 데이터는 `%APPDATA%\LifeKit\data`, AI 설정은 `%APPDATA%\LifeKit\.e
 4. 항목 제목을 누르면 안내·준비물·메모가 펼쳐집니다. 상세 편집은 **큰 창에서 보기**로 이동합니다.
 5. 윗줄을 드래그해 위치를 옮기고, 핀 버튼으로 **항상 위에 표시**를 켜거나 끕니다. 위쪽 화살표로 접고, 닫기 버튼으로 해당 메모만 닫습니다.
 
-같은 실행의 메모는 하나만 열리며 서로 다른 실행은 각각 띄울 수 있습니다. 큰 창을 최소화해 두고 메모로 체크할 수 있습니다. 메인 창을 닫거나 앱을 종료하면 메모도 함께 닫힙니다. 다음 앱 실행에서 메모 위치와 펼침 상태는 자동 복원하지 않으며, 메모를 다시 열어도 저장된 체크 상태는 유지됩니다.
+같은 실행의 체크리스트 창은 하나만 열리며 서로 다른 실행은 각각 띄울 수 있습니다. 작은 창은 작업 표시줄에 별도로 표시되지 않습니다. 앱을 완전히 종료하면 작은 창도 함께 닫히며, 다시 열 때 저장된 체크 상태를 불러옵니다.
 
-### EXE 다시 만들기 (개발자용)
+**설정 및 데이터 → 데스크톱 앱 → 메인 창을 닫을 때**에서 **앱 완전히 종료**(기본값) 또는 **시스템 트레이로 보내기**를 선택합니다. 트레이 모드에서는 메인 창이 작업 표시줄에서 사라지고 열린 체크리스트는 계속 사용할 수 있습니다. Windows 알림 영역의 LifeKit 아이콘을 클릭해 메인 창을 다시 열거나, 아이콘을 우클릭해 **완전히 종료**를 선택하세요.
 
-EXE를 만드는 개발 PC에는 Node.js 24 이상과 최초 다운로드를 위한 인터넷 연결이 필요합니다.
+### 로컬 개발과 검증
+
+개발 PC에는 Node.js 24 이상이 필요합니다. `npm run desktop:dev`로 Electron 앱을 직접 실행할 수 있고, 아래 명령으로 별도 데이터 경로에서 자동 검사를 할 수 있습니다.
 
 ```powershell
 npm install
+npm run desktop:build
+npm run desktop:smoke -- --local --memo
+```
+
+### 요청 시 EXE 다시 만들기
+
+EXE 생성은 사용자가 명시적으로 요청했을 때 진행합니다. 로컬 검증을 마친 뒤 아래 명령을 실행합니다. 패키징 도구를 처음 받는 경우 인터넷 연결이 필요합니다. 기능 변경 이력은 [버전별 변경 이력](docs/changelog.md)을 참고하세요.
+
+```powershell
 npm run desktop:dist
-npm run desktop:smoke
-# 휴대용 EXE 자체를 검사하려면:
-npm run desktop:smoke -- release/LifeKit-0.3.0-Portable-x64.exe
-# 실제 메모 창의 접기·펼치기·체크·동기화·재시작까지 검사하려면:
-npm run desktop:smoke -- --memo
+npm run desktop:smoke -- --memo release/LifeKit-0.3.1-Portable-x64.exe
 ```
 
 `desktop/`은 앱 창·메뉴·수명주기, `desktop-dist/`는 묶인 백엔드, `release/`는 배포 결과입니다. 기존 `frontend/`, `backend/`, `packages/core/` 구분은 유지됩니다. 검사에서는 EXE에 포함된 런타임으로 SQLite, 내부 API, 프론트 파일 제공, 체크리스트 저장, 실제 PDF 추출을 확인합니다. 검사 데이터는 `test-results/`에만 생성되며 실제 사용자 데이터와 분리됩니다. 개발 중 앱 창을 열려면 `npm run desktop:dev`를 실행하세요.

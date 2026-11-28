@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("lifeKitDesktop", {
+  getCloseBehavior: () => ipcRenderer.invoke("lifekit:close-behavior"),
+  setCloseBehavior: (behavior) =>
+    ipcRenderer.invoke("lifekit:close-behavior", behavior),
   openMemo: (runId) => ipcRenderer.invoke("lifekit:open-memo", runId),
   memoState: () => ipcRenderer.invoke("lifekit:memo", "state"),
   expandMemo: (expanded) =>

@@ -1,10 +1,19 @@
-import { app, BrowserWindow, Menu, dialog, session, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  dialog,
+  session,
+  shell,
+} from "electron";
 import { mkdirSync, existsSync, copyFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { startDesktopBackend } from "../desktop-dist/backend.mjs";
 import { smokeTest } from "./smoke.mjs";
 import { installMemoWindows } from "./memo-window.mjs";
 import { memoSmokeTest } from "./memo-smoke.mjs";
+import { installDesktopSettings } from "./settings.mjs";
 
 const argument = (name) =>
   process.argv
@@ -24,20 +33,36 @@ app.setPath(
 let backend;
 let mainWindow;
 let stopping = false;
+let tray;
+const hiddenPdfWindows = new Set();
+
+function showMainWindow() {
+  if (!mainWindow || stopping) return;
+  mainWindow.setSkipTaskbar(false);
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  for (const window of mainWindow.getChildWindows())
+    window.setSkipTaskbar(false);
+  for (const window of hiddenPdfWindows) {
+    if (!window.isDestroyed()) window.showInactive();
+  }
+  hiddenPdfWindows.clear();
+  mainWindow.focus();
+  tray?.destroy();
+  tray = undefined;
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.show();
-    mainWindow?.focus();
-  });
+  app.on("second-instance", showMainWindow);
   app.on("window-all-closed", () => app.quit());
   app.on("before-quit", (event) => {
     if (!backend || stopping) return;
     event.preventDefault();
     stopping = true;
+    tray?.destroy();
+    tray = undefined;
     backend.close().finally(() => app.quit());
   });
 
@@ -120,11 +145,53 @@ if (!app.requestSingleInstanceLock()) {
           preload: path.join(root, "desktop", "preload.cjs"),
         },
       });
+      const getCloseBehavior = installDesktopSettings({
+        mainWindow,
+        baseURL: backend.url,
+        userData,
+      });
+      const trayMenu = Menu.buildFromTemplate([
+        { label: "LifeKit 열기", click: showMainWindow },
+        { label: "완전히 종료", click: () => app.quit() },
+      ]);
+      mainWindow.on("close", (event) => {
+        if (stopping || getCloseBehavior() !== "tray") return;
+        event.preventDefault();
+        if (!tray) {
+          try {
+            tray = new Tray(
+              path.join(root, "desktop", "assets", "lifekit.ico"),
+            );
+            tray.setToolTip("LifeKit");
+            tray.setContextMenu(trayMenu);
+            tray.on("click", showMainWindow);
+          } catch (error) {
+            tray?.destroy();
+            tray = undefined;
+            console.error("Tray icon could not be created:", error);
+            dialog.showErrorBox(
+              "LifeKit",
+              "트레이 아이콘을 만들지 못했습니다.",
+            );
+            return;
+          }
+        }
+        for (const window of mainWindow.getChildWindows()) {
+          window.setSkipTaskbar(true);
+          if (window.isVisible() && !window.isMinimized()) {
+            hiddenPdfWindows.add(window);
+            window.hide();
+          }
+        }
+        mainWindow.setSkipTaskbar(true);
+        mainWindow.hide();
+      });
       const memoWindows = installMemoWindows({
         mainWindow,
         baseURL: backend.url,
         root,
         hidden: memoSmoke,
+        showMainWindow,
       });
       restrictNavigation(mainWindow);
       mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -227,6 +294,8 @@ if (!app.requestSingleInstanceLock()) {
           memoWindows,
           baseURL: backend.url,
           userData,
+          getTray: () => tray,
+          restarted: smokeResult.restartPersistenceVerified,
         });
         const reportPath = argument("--lifekit-smoke-report");
         if (reportPath)
@@ -238,8 +307,12 @@ if (!app.requestSingleInstanceLock()) {
               2,
             ),
           );
-        await backend.close();
-        app.exit(0);
+        if (smokeResult.restartPersistenceVerified) {
+          mainWindow.close();
+        } else {
+          // Exercise the same menu action that explicitly quits a hidden app.
+          trayMenu.items[1].click();
+        }
       }
     })
     .catch(async (error) => {

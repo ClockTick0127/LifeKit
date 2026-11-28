@@ -1,8 +1,11 @@
 export type MemoWindowState = { expanded: boolean; pinned: boolean };
+export type CloseBehavior = "quit" | "tray";
 
 declare global {
   interface Window {
     lifeKitDesktop?: {
+      getCloseBehavior(): Promise<CloseBehavior>;
+      setCloseBehavior(behavior: CloseBehavior): Promise<CloseBehavior>;
       openMemo(runId: string): Promise<void>;
       memoState(): Promise<MemoWindowState>;
       expandMemo(expanded: boolean): Promise<MemoWindowState>;

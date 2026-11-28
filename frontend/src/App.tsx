@@ -47,6 +47,7 @@ import {
 import { api, downloadJSON, type Health, type DocumentView } from "./api";
 import ScenarioCreator from "./ScenarioCreator";
 import { subscribeRunChanges } from "./runSync";
+import type { CloseBehavior } from "./desktop";
 
 type Page = "home" | "guides" | "studio" | "settings" | "run";
 const today = () => new Date().toLocaleDateString("sv-SE");
@@ -70,6 +71,64 @@ function Badge({
   tone?: string;
 }) {
   return <span className={`badge ${tone}`}>{children}</span>;
+}
+function DesktopCloseSettings({
+  desktop,
+}: {
+  desktop: NonNullable<Window["lifeKitDesktop"]>;
+}) {
+  const [behavior, setBehavior] = useState<CloseBehavior | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    desktop
+      .getCloseBehavior()
+      .then(setBehavior)
+      .catch(() => setMessage("종료 설정을 불러오지 못했습니다."));
+  }, [desktop]);
+
+  async function save(nextBehavior: CloseBehavior) {
+    setSaving(true);
+    setMessage("");
+    try {
+      setBehavior(await desktop.setCloseBehavior(nextBehavior));
+      setMessage("저장했습니다.");
+    } catch {
+      setMessage("종료 설정을 저장하지 못했습니다.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="panel desktop-close-settings">
+      <h2>
+        <Settings size={20} />
+        데스크톱 앱
+      </h2>
+      <label className="field">
+        <span>메인 창을 닫을 때</span>
+        <select
+          value={behavior ?? ""}
+          disabled={saving || behavior === null}
+          onChange={(event) =>
+            void save(event.currentTarget.value === "tray" ? "tray" : "quit")
+          }
+        >
+          {behavior === null && <option value="">설정 불러오는 중</option>}
+          <option value="quit">앱 완전히 종료</option>
+          <option value="tray">시스템 트레이로 보내기</option>
+        </select>
+      </label>
+      <p>
+        트레이로 보내면 메인 창이 작업 표시줄에서 사라지고 열린 체크리스트는
+        계속 사용할 수 있습니다. 작업 표시줄 오른쪽의 LifeKit 아이콘을 눌러 다시
+        열거나, 아이콘 메뉴에서 완전히 종료할 수 있습니다.
+      </p>
+      {message && <p role="status">{message}</p>}
+    </section>
+  );
 }
 function Empty({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -746,6 +805,9 @@ export default function App() {
                     </div>
                   </div>
                   <div className="settings-grid">
+                    {window.lifeKitDesktop && (
+                      <DesktopCloseSettings desktop={window.lifeKitDesktop} />
+                    )}
                     <section className="panel">
                       <h2>
                         <LockKeyhole size={20} />

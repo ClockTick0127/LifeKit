@@ -7,6 +7,7 @@ export function installMemoWindows({
   baseURL,
   root,
   hidden = false,
+  showMainWindow,
 }) {
   const windows = new Map();
   const trusted = (event) =>
@@ -45,7 +46,7 @@ export function installMemoWindows({
     const area = screen.getDisplayMatching(mainWindow.getBounds()).workArea;
     const offset = (windows.size % 5) * 24;
     const window = new BrowserWindow({
-      title: "LifeKit 메모",
+      title: "체크리스트",
       width: 300,
       height: 96,
       x: Math.max(area.x, area.x + area.width - 324 - offset),
@@ -55,6 +56,7 @@ export function installMemoWindows({
       maximizable: false,
       fullscreenable: false,
       alwaysOnTop: true,
+      skipTaskbar: true,
       show: false,
       backgroundColor: "#fffdf7",
       icon: path.join(root, "desktop", "assets", "lifekit.png"),
@@ -104,11 +106,7 @@ export function installMemoWindows({
     } else if (action === "pin" && typeof value === "boolean") {
       entry.window.setAlwaysOnTop(value);
     } else if (action === "show-main") {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      if (!hidden) {
-        mainWindow.show();
-        mainWindow.focus();
-      }
+      if (!hidden) showMainWindow();
       mainWindow.webContents.send("lifekit:open-run", entry.runId);
     } else if (action !== "state") {
       throw new Error("지원하지 않는 창 동작입니다.");

@@ -13,6 +13,7 @@ LifeKit.exe (Electron / 자체 Node 런타임)
 
 %APPDATA%/LifeKit/
   ├─ .env: AI 제공자 설정
+  ├─ desktop-settings.json: 메인 창 닫기 동작 설정
   └─ data/lifekit.sqlite: 문서·가이드·진행 기록
 ```
 
@@ -28,6 +29,8 @@ LifeKit.exe (Electron / 자체 Node 런타임)
 
 `preload.cjs`는 메모 열기·크기 변경·고정·닫기·큰 창으로 이동하는 제한된 동작만 노출합니다. 메인 프로세스는 IPC를 보낸 창과 최상위 프레임의 출처를 검사하고, 일반 창의 메모 제어 요청과 메모 창의 새 창 생성 요청을 거절합니다. 파일 시스템 접근과 임의 IPC 호출은 노출하지 않습니다. PDF 창에는 preload를 주입하지 않습니다.
 
-메모 UI는 `frontend/src/Memo.tsx`와 `memo.css`에 있습니다. 진행 변경은 기존 API와 규칙 엔진으로 저장하고, `BroadcastChannel`로 같은 앱의 다른 창에 갱신을 알립니다. 창에 포커스가 돌아올 때도 진행을 다시 읽습니다. 각 실행에는 메모를 하나만 열고, 다른 실행은 독립 창으로 관리합니다. 메인 창을 최소화한 상태에서도 메모를 사용할 수 있지만 메인 창을 닫으면 모든 보조 창을 닫는 기존 종료 동작을 유지합니다.
+체크리스트 UI는 `frontend/src/Memo.tsx`와 `memo.css`에 있습니다. 진행 변경은 기존 API와 규칙 엔진으로 저장하고, `BroadcastChannel`로 같은 앱의 다른 창에 갱신을 알립니다. 창에 포커스가 돌아올 때도 진행을 다시 읽습니다. 각 실행에는 메모를 하나만 열고, 다른 실행은 독립 창으로 관리합니다.
 
-검사는 `npm run desktop:smoke -- --memo`로 실행합니다. 별도의 `test-results/desktop-*` 데이터 위치에서 실제 렌더러 버튼과 체크박스를 조작해 크기 변경, 작업 잠금, 양방향 동기화, 독립 실행, 메모 재열기와 앱 재시작을 확인합니다. 접힌 모습과 펼친 모습은 검사 폴더의 `memo-collapsed.png`, `memo-expanded.png`에 저장합니다.
+**설정 및 데이터**의 메인 창 닫기 설정은 `desktop/settings.mjs`가 관리합니다. 트레이 모드에서 창을 닫으면 체크리스트는 계속 표시되고 LifeKit 트레이 아이콘에서 메인 창을 복원할 수 있습니다. 앱 메뉴나 트레이의 종료 항목은 SQLite를 닫고 프로세스를 종료합니다.
+
+`npm run desktop:build` 후 `npm run desktop:smoke -- --local --memo`를 실행하면 패키징 전에 체크리스트와 트레이 동작을 확인할 수 있습니다. 검사 데이터와 화면 캡처는 `test-results/desktop-*`에 저장합니다.

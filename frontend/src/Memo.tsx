@@ -31,7 +31,7 @@ export default function Memo() {
   const revision = useRef(0);
 
   useEffect(() => {
-    document.title = "LifeKit 메모";
+    document.title = "체크리스트";
     let disposed = false;
     const refresh = async () => {
       const current = ++revision.current;
@@ -101,7 +101,7 @@ export default function Memo() {
       <header className="memo-titlebar">
         <div className="memo-drag" title="드래그해서 이동">
           <GripVertical size={15} />
-          <span>LifeKit 메모</span>
+          <span>체크리스트</span>
         </div>
         {desktop && (
           <button
