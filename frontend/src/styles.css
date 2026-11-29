@@ -1244,6 +1244,29 @@ input[type="checkbox"] {
   margin-bottom: 0;
   color: #696276;
 }
+.backup-controls {
+  margin: 0 0 20px;
+}
+.backup-controls h3 {
+  margin-bottom: 8px;
+}
+.backup-controls > p {
+  color: #696276;
+}
+.backup-controls .button-group {
+  flex-wrap: wrap;
+}
+.backup-controls [role="status"],
+.backup-controls [role="alert"] {
+  margin-top: 12px;
+}
+.backup-controls [role="status"] p,
+.backup-controls .backup-error p {
+  margin-bottom: 4px;
+}
+.backup-controls .backup-error p {
+  color: #a1353c;
+}
 .info-row {
   display: flex;
   align-items: center;

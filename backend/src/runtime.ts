@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { openStore } from "./store.js";
 import { createApp } from "./app.js";
+import { createBackup, prepareRestore } from "./backup.js";
+export { backupExtension, backupExtensionErrorCode } from "./backup.js";
 
 export async function startDesktopBackend(options: {
   dataDirectory: string;
@@ -38,6 +40,9 @@ export async function startDesktopBackend(options: {
   let closed = false;
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    saveBackup: (destination: string) => createBackup(store, destination),
+    prepareRestore: (source: string) =>
+      prepareRestore(store, source, options.dataDirectory),
     close: async () => {
       if (closed) return;
       closed = true;

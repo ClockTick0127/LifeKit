@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("lifeKitDesktop", {
+  saveBackup: () => ipcRenderer.invoke("lifekit:backup", "save"),
+  restoreBackup: () => ipcRenderer.invoke("lifekit:backup", "restore"),
   getCloseBehavior: () => ipcRenderer.invoke("lifekit:close-behavior"),
   setCloseBehavior: (behavior) =>
     ipcRenderer.invoke("lifekit:close-behavior", behavior),

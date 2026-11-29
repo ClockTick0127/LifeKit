@@ -61,9 +61,19 @@ export function createApp(
       }
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
+    res.locals.restoreGeneration = store.restoreGeneration;
     next();
   });
   app.use(express.json({ limit: "2mb" }));
+  const checkRestoreGeneration = (res: express.Response) => {
+    if (res.locals.restoreGeneration !== store.restoreGeneration)
+      throw new Error("데이터가 복원되었습니다. 작업을 다시 시작해 주세요.");
+  };
+  app.use("/api", (req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD")
+      checkRestoreGeneration(res);
+    next();
+  });
   const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 2 },
@@ -162,6 +172,7 @@ export function createApp(
       mode === "ai"
         ? await new CompatibleAIAdapter(config).generate(pages, title)
         : manualDraft(pages, title);
+    checkRestoreGeneration(res);
     const record = store.transaction(() => {
       // Multipart headers default to Latin-1, while browsers send UTF-8 names.
       const originalName = req.file!.originalname;

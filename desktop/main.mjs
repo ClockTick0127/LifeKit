@@ -9,11 +9,16 @@ import {
 } from "electron";
 import { mkdirSync, existsSync, copyFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { startDesktopBackend } from "../desktop-dist/backend.mjs";
+import {
+  backupExtension,
+  startDesktopBackend,
+} from "../desktop-dist/backend.mjs";
 import { smokeTest } from "./smoke.mjs";
 import { installMemoWindows } from "./memo-window.mjs";
 import { memoSmokeTest } from "./memo-smoke.mjs";
 import { installDesktopSettings } from "./settings.mjs";
+import { installDesktopBackup } from "./backup.mjs";
+import { createBackupSmoke } from "./backup-smoke.mjs";
 
 const argument = (name) =>
   process.argv
@@ -186,12 +191,26 @@ if (!app.requestSingleInstanceLock()) {
         mainWindow.setSkipTaskbar(true);
         mainWindow.hide();
       });
+      const backupSmoke = memoSmoke
+        ? createBackupSmoke(userData, backupExtension)
+        : undefined;
+      const isBackupBusy = installDesktopBackup({
+        mainWindow,
+        backend,
+        extension: backupExtension,
+        dialogs: backupSmoke?.dialogs,
+        onRestored: () => {
+          for (const { window } of memoWindows.values()) window.close();
+          for (const window of mainWindow.getChildWindows()) window.close();
+        },
+      });
       const memoWindows = installMemoWindows({
         mainWindow,
         baseURL: backend.url,
         root,
         hidden: memoSmoke,
         showMainWindow,
+        isBackupBusy,
       });
       restrictNavigation(mainWindow);
       mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -289,6 +308,11 @@ if (!app.requestSingleInstanceLock()) {
       });
       await mainWindow.loadURL(backend.url);
       if (memoSmoke) {
+        const backupChecks = await backupSmoke.run({
+          mainWindow,
+          baseURL: backend.url,
+          memoWindows,
+        });
         const checks = await memoSmokeTest({
           mainWindow,
           memoWindows,
@@ -302,7 +326,7 @@ if (!app.requestSingleInstanceLock()) {
           writeFileSync(
             reportPath,
             JSON.stringify(
-              { ...smokeResult, memoWindowChecks: checks },
+              { ...smokeResult, memoWindowChecks: checks, backupChecks },
               null,
               2,
             ),

@@ -86,8 +86,14 @@ export function openStore(directory: string) {
       throw e;
     }
   };
-  if (!packs().length)
-    transaction(() => {
+  const ensureBuiltInPacks = () => {
+    const existingIds = new Set(
+      db
+        .prepare("SELECT DISTINCT pack_id FROM packs")
+        .all()
+        .map((row) => row.pack_id),
+    );
+    if (!existingIds.size) {
       const documentId = saveDocument("신입생 온보딩 · 예제 문서", samplePages);
       savePack({
         recordId: randomUUID(),
@@ -97,10 +103,8 @@ export function openStore(directory: string) {
         method: "예제",
         createdAt: new Date().toISOString(),
       });
-    });
-  // Add new built-in situations to existing databases without changing user guides or runs.
-  transaction(() => {
-    const existingIds = new Set(packs().map((record) => record.pack.id));
+      existingIds.add(samplePack.id);
+    }
     for (const pack of scenarioTemplates) {
       if (existingIds.has(pack.id)) continue;
       savePack({
@@ -112,7 +116,9 @@ export function openStore(directory: string) {
         createdAt: new Date().toISOString(),
       });
     }
-  });
+  };
+  transaction(ensureBuiltInPacks);
+  let restoreGeneration = 0;
   return {
     db,
     getPack,
@@ -124,6 +130,13 @@ export function openStore(directory: string) {
     saveDocument,
     document,
     transaction,
+    ensureBuiltInPacks,
+    get restoreGeneration() {
+      return restoreGeneration;
+    },
+    markRestored: () => {
+      restoreGeneration++;
+    },
   };
 }
 export type Store = ReturnType<typeof openStore>;

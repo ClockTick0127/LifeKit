@@ -8,6 +8,7 @@ export function installMemoWindows({
   root,
   hidden = false,
   showMainWindow,
+  isBackupBusy,
 }) {
   const windows = new Map();
   const trusted = (event) =>
@@ -106,6 +107,7 @@ export function installMemoWindows({
     } else if (action === "pin" && typeof value === "boolean") {
       entry.window.setAlwaysOnTop(value);
     } else if (action === "show-main") {
+      if (isBackupBusy()) return state(entry);
       if (!hidden) showMainWindow();
       mainWindow.webContents.send("lifekit:open-run", entry.runId);
     } else if (action !== "state") {

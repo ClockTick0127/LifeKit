@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   LayoutDashboard,
   BookOpen,
@@ -48,6 +48,7 @@ import { api, downloadJSON, type Health, type DocumentView } from "./api";
 import ScenarioCreator from "./ScenarioCreator";
 import { subscribeRunChanges } from "./runSync";
 import type { CloseBehavior } from "./desktop";
+import BackupControls from "./BackupControls";
 
 type Page = "home" | "guides" | "studio" | "settings" | "run";
 const today = () => new Date().toLocaleDateString("sv-SE");
@@ -262,6 +263,7 @@ function Questions({
 }
 
 export default function App() {
+  const backupPending = useRef(false);
   const [createRequested, setCreateRequested] = useState(false);
   const createSituation = () => {
     setPage("studio");
@@ -309,6 +311,7 @@ export default function App() {
     };
     const unsubscribe = subscribeRunChanges(refreshRuns);
     const unsubscribeOpen = window.lifeKitDesktop?.onOpenRun((runId) => {
+      if (backupPending.current) return;
       setActiveId(runId);
       setPage("run");
       refreshRuns();
@@ -813,6 +816,25 @@ export default function App() {
                         <LockKeyhole size={20} />
                         로컬 저장소
                       </h2>
+                      {window.lifeKitDesktop && (
+                        <BackupControls
+                          desktop={window.lifeKitDesktop}
+                          disabled={busy}
+                          onPendingChange={(pending) => {
+                            backupPending.current = pending;
+                          }}
+                          onRestored={async () => {
+                            setPage("settings");
+                            setActiveId(null);
+                            setStudioId(null);
+                            setStartPack(null);
+                            setDocument(null);
+                            setUpgrade(null);
+                            setError("");
+                            await refresh();
+                          }}
+                        />
+                      )}
                       <p>
                         가이드, 문서와 진행 기록은{" "}
                         <code>
@@ -830,10 +852,13 @@ export default function App() {
                         <span>접근 범위</span>
                         <b>이 PC의 로컬 주소</b>
                       </div>
-                      <p className="help">
-                        백업은 프로그램을 종료한 뒤 위 데이터 폴더 전체를
-                        복사하세요. 복원은 종료 상태에서 같은 폴더로 교체합니다.
-                      </p>
+                      {!window.lifeKitDesktop && (
+                        <p className="help">
+                          브라우저 모드에서는 서버를 종료한 뒤 위 데이터 폴더
+                          전체를 복사해 백업하거나 같은 위치에 복원할 수
+                          있습니다.
+                        </p>
+                      )}
                       <button
                         className="button secondary"
                         onClick={() =>
@@ -851,8 +876,10 @@ export default function App() {
                         가이드·진행 기록 내보내기
                       </button>
                       <p className="help">
-                        JSON 내보내기에는 PDF 원본이 포함되지 않습니다. 전체
-                        복원에는 폴더 백업을 사용하세요.
+                        JSON은 가이드와 진행 기록을 확인하는 용도입니다. 전체
+                        복원에는
+                        {window.lifeKitDesktop ? " 백업 파일" : " 폴더 백업"}을
+                        사용하세요.
                       </p>
                     </section>
                     <section className="panel">
