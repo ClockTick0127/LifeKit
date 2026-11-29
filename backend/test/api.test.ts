@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
@@ -8,6 +15,7 @@ import { createServer, request } from "node:http";
 import { openStore } from "../src/store.js";
 import { createApp } from "../src/app.js";
 import { CompatibleAIAdapter, extractPDF } from "../src/ai.js";
+import { aiSettingsFilename } from "../src/ai-settings.js";
 import type { PackRecord, RunView } from "@lifekit/core";
 
 function pdfFixture() {
@@ -292,4 +300,245 @@ test("AI Adapter가 호환 API를 호출하고 원문 근거를 검증한다", a
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+test("AI 설정은 미리 연결을 확인하고 즉시 적용하며 키를 응답이나 생성 결과에 노출하지 않는다", async (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "lifekit-ai-settings-"));
+  const store = openStore(directory);
+  const servers: ReturnType<typeof createServer>[] = [];
+  t.after(async () => {
+    await Promise.all(
+      servers.map(
+        (server) =>
+          new Promise<void>((resolve) => server.close(() => resolve())),
+      ),
+    );
+    store.db.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const aiSettingsPath = path.join(directory, aiSettingsFilename);
+  const secret = "fixture-private-api-key";
+  const calls: {
+    authorization?: string;
+    url?: string;
+    model: string;
+    messages: unknown;
+  }[] = [];
+  const provider = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { model, messages } = JSON.parse(body);
+    calls.push({
+      authorization: req.headers.authorization,
+      url: req.url,
+      model,
+      messages,
+    });
+    if (model === "denied") {
+      res.writeHead(401).end(`Provider echoed ${req.headers.authorization}`);
+      return;
+    }
+    if (model === "redirect") {
+      res.writeHead(307, { Location: "/destination" }).end();
+      return;
+    }
+    const content =
+      messages.length === 1
+        ? { ok: true }
+        : {
+            schemaVersion: 1,
+            id: "generated",
+            version: 1,
+            title: model === "echo" ? `Unexpected ${secret}` : "AI 생성 결과",
+            questions: [],
+            tasks: [
+              {
+                id: "register",
+                title: "계정 생성",
+                sources: [{ page: 1, quote: "Register account" }],
+              },
+            ],
+          };
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        choices: [{ message: { content: JSON.stringify(content) } }],
+      }),
+    );
+  }).listen(0, "127.0.0.1");
+  servers.push(provider);
+  await new Promise<void>((resolve) => provider.once("listening", resolve));
+  const port = (provider.address() as AddressInfo).port;
+  const baseURL = `http://127.0.0.1:${port}/v1`;
+  const startApp = async () => {
+    const server = createApp(
+      store,
+      { baseURL, model: "legacy", apiKey: "" },
+      undefined,
+      { aiSettingsPath },
+    ).listen(0, "127.0.0.1");
+    servers.push(server);
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+  };
+  const api = await startApp();
+  const requestJSON = async (
+    route: string,
+    method = "GET",
+    body?: unknown,
+    root = api,
+  ) => {
+    const response = await fetch(`${root}${route}`, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    const content = await response.text();
+    assert.equal(
+      content.includes(secret),
+      false,
+      `${method} ${route} exposed the API key`,
+    );
+    return {
+      status: response.status,
+      data: JSON.parse(content),
+      cache: response.headers.get("cache-control"),
+    };
+  };
+  const route = "/ai-settings";
+  const draft = { baseURL, model: "configured", apiKey: secret };
+  assert.equal((await requestJSON(route)).data.model, "legacy");
+  assert.equal(
+    (await requestJSON(`${route}/test`, "POST", draft)).data.ok,
+    true,
+  );
+  assert.deepEqual(calls[0], {
+    authorization: `Bearer ${secret}`,
+    url: "/v1/chat/completions",
+    model: "configured",
+    messages: [
+      {
+        role: "user",
+        content: 'Reply with this JSON object only: {"ok":true}',
+      },
+    ],
+  });
+  assert.equal(existsSync(aiSettingsPath), false);
+  assert.equal((await requestJSON("/health")).data.model, "legacy");
+
+  const saved = await requestJSON(route, "PUT", draft);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.cache, "no-store");
+  assert.deepEqual(saved.data, {
+    baseURL,
+    model: "configured",
+    hasApiKey: true,
+    loadWarning: null,
+  });
+  assert.equal((await requestJSON("/health")).data.model, "configured");
+  assert.equal(
+    (await requestJSON(route, "GET", undefined, await startApp())).data
+      .hasApiKey,
+    true,
+  );
+
+  const denied = await requestJSON(`${route}/test`, "POST", {
+    baseURL,
+    model: "denied",
+  });
+  assert.equal(denied.status, 400);
+  assert.match(denied.data.error, /HTTP 401/);
+  assert.equal(calls.at(-1)?.authorization, `Bearer ${secret}`);
+  const redirected = await requestJSON(`${route}/test`, "POST", {
+    baseURL,
+    model: "redirect",
+  });
+  assert.match(redirected.data.error, /HTTP 307/);
+  assert.equal(
+    calls.some((call) => call.url === "/destination"),
+    false,
+  );
+  const keyless = await requestJSON(`${route}/test`, "POST", {
+    baseURL: `http://localhost:${port}/v1`,
+    model: "keyless",
+  });
+  assert.equal(keyless.status, 200);
+  assert.equal(calls.at(-1)?.authorization, undefined);
+  assert.equal(
+    (await requestJSON(route, "PUT", `{"apiKey":"${secret}",?}`)).status,
+    400,
+  );
+  assert.equal(
+    (
+      await requestJSON(route, "PUT", {
+        ...draft,
+        baseURL: `${baseURL}?token=${secret}`,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await requestJSON(route, "PUT", {
+        baseURL,
+        model: `invalid-${secret}`,
+        apiKey: "replacement-fixture-key",
+      })
+    ).status,
+    400,
+  );
+
+  const upload = async () => {
+    const form = new FormData();
+    form.append(
+      "file",
+      new Blob([pdfFixture()], { type: "application/pdf" }),
+      "sample.pdf",
+    );
+    form.append("mode", "ai");
+    return fetch(`${api}/documents`, { method: "POST", body: form });
+  };
+  const generated = await upload();
+  assert.equal(generated.status, 201);
+  assert.equal((await generated.json()).method, "AI · configured");
+  assert.equal(calls.at(-1)?.authorization, `Bearer ${secret}`);
+  await requestJSON(route, "PUT", { baseURL, model: "echo" });
+  const echoed = await upload();
+  assert.equal(echoed.status, 400);
+  const error = (await echoed.json()).error;
+  assert.equal(error.includes(secret), false);
+  assert.match(error, /인증 정보/);
+  assert.equal(
+    (await requestJSON("/packs")).data.some(
+      (item: PackRecord) => item.method === "AI · echo",
+    ),
+    false,
+  );
+
+  const beforeFailure = `${aiSettingsPath}.previous`;
+  renameSync(aiSettingsPath, beforeFailure);
+  mkdirSync(aiSettingsPath);
+  assert.equal(
+    (await requestJSON(route, "PUT", { baseURL, model: "new" })).status,
+    400,
+  );
+  assert.equal((await requestJSON("/health")).data.model, "echo");
+  rmdirSync(aiSettingsPath);
+  renameSync(beforeFailure, aiSettingsPath);
+
+  const cleared = await requestJSON(route, "PUT", {
+    baseURL,
+    model: "",
+    apiKey: "",
+  });
+  assert.equal(cleared.data.hasApiKey, false);
+  assert.equal((await requestJSON("/health")).data.aiConfigured, false);
+  const restarted = await requestJSON(
+    route,
+    "GET",
+    undefined,
+    await startApp(),
+  );
+  assert.equal(restarted.data.model, "");
+  assert.equal(restarted.data.hasApiKey, false);
 });

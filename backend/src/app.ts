@@ -21,8 +21,12 @@ import {
   extractPDF,
   manualDraft,
   validateSources,
-  type AIConfig,
 } from "./ai.js";
+import {
+  aiSettingsFilename,
+  createAISettings,
+  type AIConfig,
+} from "./ai-settings.js";
 
 export function createApp(
   store: Store,
@@ -31,10 +35,11 @@ export function createApp(
   runtime: {
     desktop?: boolean;
     dataDirectory?: string;
-    configPath?: string;
+    aiSettingsPath?: string;
   } = {},
 ) {
   const app = express();
+  const aiSettings = createAISettings(config, runtime.aiSettingsPath);
   app.disable("x-powered-by");
   app.use((req, res, next) => {
     const host = (req.headers.host ?? "").split(":")[0];
@@ -64,6 +69,37 @@ export function createApp(
     res.locals.restoreGeneration = store.restoreGeneration;
     next();
   });
+  const settings = express.Router();
+  settings.use((_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  settings.use(express.json({ limit: "24kb" }));
+  settings.use(
+    (
+      error: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction,
+    ) => {
+      const tooLarge = (error as { type?: string }).type === "entity.too.large";
+      res
+        .status(tooLarge ? 413 : 400)
+        .json({ error: "AI 설정 요청의 형식과 길이를 확인하세요." });
+    },
+  );
+  settings.get("/", (_req, res) => res.json(aiSettings.publicView));
+  settings.put("/", (req, res) => {
+    aiSettings.save(aiSettings.settingsFor(req.body));
+    res.json(aiSettings.publicView);
+  });
+  settings.post("/test", async (req, res) => {
+    await new CompatibleAIAdapter(
+      aiSettings.settingsFor(req.body),
+    ).testConnection();
+    res.json({ ok: true });
+  });
+  app.use("/api/ai-settings", settings);
   app.use(express.json({ limit: "2mb" }));
   const checkRestoreGeneration = (res: express.Response) => {
     if (res.locals.restoreGeneration !== store.restoreGeneration)
@@ -99,18 +135,20 @@ export function createApp(
       percent: plan.length ? Math.round((completed / plan.length) * 100) : 100,
     };
   };
-  app.get("/api/health", (_req, res) =>
+  app.get("/api/health", (_req, res) => {
+    const { model } = aiSettings.publicView;
     res.json({
       ok: true,
       storage: "SQLite",
       localOnly: true,
-      aiConfigured: Boolean(config.model),
-      model: config.model || null,
+      aiConfigured: Boolean(model),
+      model: model || null,
       desktop: Boolean(runtime.desktop),
       dataLocation: runtime.dataDirectory || "backend/data",
-      configurationLocation: runtime.configPath || "backend/.env",
-    }),
-  );
+      configurationLocation:
+        runtime.aiSettingsPath || `backend/${aiSettingsFilename}`,
+    });
+  });
   app.get("/api/packs", (_req, res) => res.json(store.packs()));
   app.get("/api/scenario-templates", (_req, res) =>
     res.json(scenarioTemplates),
@@ -163,14 +201,13 @@ export function createApp(
       .max(200)
       .parse(req.body.title || "새로운 문서 가이드");
     const mode = z.enum(["manual", "ai"]).parse(req.body.mode || "manual");
-    if (mode === "ai" && !config.model)
-      throw new Error(
-        "먼저 backend/.env에 AI_MODEL을 설정하고 서버를 다시 시작하세요.",
-      );
+    const activeAIConfig = aiSettings.current;
+    if (mode === "ai" && !activeAIConfig.model)
+      throw new Error("설정 및 데이터에서 AI 모델을 입력하고 저장하세요.");
     const pages = await extractPDF(req.file.buffer);
     const pack =
       mode === "ai"
-        ? await new CompatibleAIAdapter(config).generate(pages, title)
+        ? await new CompatibleAIAdapter(activeAIConfig).generate(pages, title)
         : manualDraft(pages, title);
     checkRestoreGeneration(res);
     const record = store.transaction(() => {
@@ -189,7 +226,7 @@ export function createApp(
         pack,
         status: "draft" as const,
         documentId,
-        method: mode === "ai" ? `AI · ${config.model}` : "수동 초안",
+        method: mode === "ai" ? `AI · ${activeAIConfig.model}` : "수동 초안",
         createdAt: new Date().toISOString(),
       };
       store.savePack(record);

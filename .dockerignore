@@ -4,6 +4,7 @@ node_modules
 backend/data
 **/.env
 **/.env.local
+**/.env.ai-settings.json*
 *.log
 release
 desktop-dist

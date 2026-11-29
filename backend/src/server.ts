@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { openStore } from "./store.js";
 import { createApp } from "./app.js";
+import { aiSettingsFilename, defaultAIBaseURL } from "./ai-settings.js";
 const directory = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
@@ -15,11 +16,12 @@ const store = openStore(
 const app = createApp(
   store,
   {
-    baseURL: process.env.AI_BASE_URL || "https://api.openai.com/v1",
+    baseURL: process.env.AI_BASE_URL || defaultAIBaseURL,
     model: process.env.AI_MODEL || "",
     apiKey: process.env.AI_API_KEY || "",
   },
   path.resolve(directory, "../frontend/dist"),
+  { aiSettingsPath: path.join(directory, aiSettingsFilename) },
 );
 const server = app.listen(port, process.env.LIFEKIT_HOST || "127.0.0.1", () =>
   console.log(`LifeKit is ready: http://127.0.0.1:${port}`),

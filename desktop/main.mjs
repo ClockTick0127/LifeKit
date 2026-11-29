@@ -245,11 +245,11 @@ if (!app.requestSingleInstanceLock()) {
                 click: () => void shell.openPath(path.join(userData, "data")),
               },
               {
-                label: "AI 설정 파일 위치 열기",
+                label: "기존 AI 설정 파일 위치 열기",
                 click: () => shell.showItemInFolder(configPath),
               },
               {
-                label: "설정 적용 후 앱 다시 시작",
+                label: "앱 다시 시작",
                 click: () => {
                   app.relaunch();
                   app.quit();

@@ -5,6 +5,9 @@
 | 메서드 / 경로 | 동작 / 입력 |
 | --- | --- |
 | GET /health | 저장소·AI 모델 설정 상태. 키 미포함 |
+| GET /ai-settings | 적용된 `baseURL`, `model`, 키 저장 여부 `hasApiKey`, 설정 파일 읽기 오류 `loadWarning` |
+| PUT /ai-settings | `{baseURL,model,apiKey?}` 저장 및 즉시 적용. 모델을 비우면 AI 분석이 꺼짐 |
+| POST /ai-settings/test | 같은 입력으로 제공자에게 JSON 응답을 요청. 성공 시 `{ok:true}` |
 | GET /packs | 모든 초안과 배포 버전 |
 | GET /scenario-templates | 문서 없이 시작하는 서버 실행·서류 제출 예제 Pack 목록 |
 | POST /packs | 직접 작성한 Scenario Pack JSON → 문서 없는 새 초안. 서버에서 새 ID와 버전 1을 부여 |
@@ -24,6 +27,8 @@
 | POST /runs/:runId/upgrade | `{recordId,answers?}` → 새 버전 적용, 진행 이전 |
 
 `recordId`는 버전별 UUID, `pack.id`는 버전 간 동일한 가이드 ID입니다. Run에는 사용 중인 Pack 스냅샷, 답변, 작업 ID별 progress가 포함됩니다. 진행 완료는 선행 조건을 검증하고 서버 시각을 기록합니다. 브라우저는 API 결과를 받아 화면을 갱신합니다.
+
+`apiKey`를 생략하면 같은 서버 출처에서만 저장된 키를 사용합니다. 빈 문자열은 키 없이 테스트하거나 키를 지우고 저장할 때 사용합니다. 설정 API 응답에는 키가 포함되지 않습니다.
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:4310/api/health

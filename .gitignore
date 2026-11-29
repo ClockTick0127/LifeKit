@@ -3,6 +3,7 @@ dist/
 backend/data/
 .env
 .env.local
+.env.ai-settings.json*
 *.log
 test-results/
 release/

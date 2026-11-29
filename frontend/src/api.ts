@@ -16,6 +16,15 @@ export type Health = {
   aiConfigured: boolean;
   model: string | null;
 };
+export type AISettingsView = {
+  baseURL: string;
+  model: string;
+  hasApiKey: boolean;
+  loadWarning: string | null;
+};
+type AISettingsInput = Pick<AISettingsView, "baseURL" | "model"> & {
+  apiKey?: string;
+};
 export type DocumentView = {
   id: string;
   name: string;
@@ -43,6 +52,18 @@ export async function request<T>(
 }
 export const api = {
   health: () => request<Health>("/health"),
+  aiSettings: (signal?: AbortSignal) =>
+    request<AISettingsView>("/ai-settings", { signal }),
+  saveAISettings: (input: AISettingsInput) =>
+    request<AISettingsView>("/ai-settings", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  testAISettings: (input: AISettingsInput) =>
+    request<{ ok: true }>("/ai-settings/test", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   packs: () => request<PackRecord[]>("/packs"),
   templates: () => request<Pack[]>("/scenario-templates"),
   createScenario: (pack: Pack) =>

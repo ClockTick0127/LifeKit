@@ -1288,16 +1288,50 @@ input[type="checkbox"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.config-code {
-  background: #f8f4fb;
-  border: 1px solid #eee5f4;
-  border-radius: 8px;
-  font-size: 11px;
-  line-height: 2;
-  padding: 17px;
-  color: #9274a6;
-  white-space: pre-wrap;
+.ai-settings {
+  min-width: 0;
+}
+.ai-settings-current {
+  padding-top: 0;
+  margin-bottom: 18px;
+}
+.ai-settings-current b {
+  text-align: right;
   overflow-wrap: anywhere;
+}
+.ai-settings .field > span,
+.ai-settings .help,
+.ai-settings-edited {
+  color: #696276;
+}
+.ai-settings .field {
+  margin-bottom: 12px;
+}
+.ai-settings-remove-key {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: #696276;
+}
+.ai-settings-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 16px;
+}
+.ai-settings-edited {
+  font-size: 11px;
+}
+.settings-grid .ai-settings-feedback,
+.settings-grid .ai-settings-help {
+  margin: 12px 0 0;
+}
+.settings-grid .ai-settings-error {
+  color: #a1353c;
+}
+.settings-grid .ai-settings-success {
+  color: #256447;
 }
 code {
   font-family: Consolas, monospace;

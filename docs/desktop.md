@@ -12,7 +12,8 @@ LifeKit.exe (Electron / 자체 Node 런타임)
   └─ frontend/dist: React 화면과 정적 리소스
 
 %APPDATA%/LifeKit/
-  ├─ .env: AI 제공자 설정
+  ├─ .env: 기존 AI 제공자 설정과 시작값
+  ├─ .env.ai-settings.json: 설정 화면에서 저장한 AI 제공자 설정
   ├─ desktop-settings.json: 메인 창 닫기 동작 설정
   └─ data/lifekit.sqlite: 문서·가이드·진행 기록
 ```
@@ -20,6 +21,8 @@ LifeKit.exe (Electron / 자체 Node 런타임)
 루프백 서버는 포트 0으로 실행해 비어 있는 포트를 할당받습니다. API의 Origin 검사는 실제 서버 포트를 사용합니다. 앱 창은 Node integration을 사용하지 않고 context isolation·sandbox·webSecurity를 활성화합니다. 불필요한 권한 요청과 외부 페이지 이동은 허용하지 않습니다. 별도의 IPC 파일 접근 API는 노출하지 않습니다. 연결된 원본 PDF는 격리된 별도 문서 창에서 엽니다.
 
 사용자 설정 파일은 설치 리소스의 예제를 첫 실행 때만 복사합니다. 다음 실행부터는 기존 파일을 보존합니다. 종료 시 HTTP 연결과 SQLite를 닫아 기록을 유지합니다.
+
+로컬 개발 버전의 **설정 및 데이터 → AI 문서 분석**에서 API 주소·모델·키를 입력하고 연결을 테스트할 수 있습니다. 화면에서 저장한 값은 `.env.ai-settings.json`에 기록되고 즉시 적용됩니다. 화면에서 처음 저장하기 전에는 기존 `.env` 설정을 사용합니다.
 
 `electron-builder.json`은 사용자 계정 설치형 NSIS와 설치 없는 portable 타깃을 정의합니다. N-API 기반 PDF 보조 라이브러리는 런타임 의존성으로 포함하며 `.node` 파일은 패키저가 asar 밖에 배치합니다. 빌드 결과와 테스트 데이터는 Git에서 제외합니다.
 

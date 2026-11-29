@@ -1,9 +1,11 @@
 import dotenv from "dotenv";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { openStore } from "./store.js";
 import { createApp } from "./app.js";
 import { createBackup, prepareRestore } from "./backup.js";
+import { aiSettingsFilename, defaultAIBaseURL } from "./ai-settings.js";
 export { backupExtension, backupExtensionErrorCode } from "./backup.js";
 
 export async function startDesktopBackend(options: {
@@ -16,7 +18,7 @@ export async function startDesktopBackend(options: {
   const app = createApp(
     store,
     {
-      baseURL: settings.AI_BASE_URL || "https://api.openai.com/v1",
+      baseURL: settings.AI_BASE_URL || defaultAIBaseURL,
       model: settings.AI_MODEL || "",
       apiKey: settings.AI_API_KEY || "",
     },
@@ -24,7 +26,10 @@ export async function startDesktopBackend(options: {
     {
       desktop: true,
       dataDirectory: options.dataDirectory,
-      configPath: options.configPath,
+      aiSettingsPath: path.join(
+        path.dirname(options.configPath),
+        aiSettingsFilename,
+      ),
     },
   );
   const server = app.listen(0, "127.0.0.1");

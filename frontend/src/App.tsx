@@ -49,6 +49,7 @@ import ScenarioCreator from "./ScenarioCreator";
 import { subscribeRunChanges } from "./runSync";
 import type { CloseBehavior } from "./desktop";
 import BackupControls from "./BackupControls";
+import AISettings from "./AISettings";
 
 type Page = "home" | "guides" | "studio" | "settings" | "run";
 const today = () => new Date().toLocaleDateString("sv-SE");
@@ -882,53 +883,15 @@ export default function App() {
                         사용하세요.
                       </p>
                     </section>
-                    <section className="panel">
-                      <h2>
-                        <Sparkles size={20} />
-                        AI 문서 분석
-                      </h2>
-                      <div className="info-row">
-                        <span>현재 상태</span>
-                        <Badge tone={health?.aiConfigured ? "green" : "gray"}>
-                          {health?.aiConfigured ? "모델 설정됨" : "설정 전"}
-                        </Badge>
-                      </div>
-                      <div className="info-row">
-                        <span>모델</span>
-                        <b>{health?.model || "미설정"}</b>
-                      </div>
-                      <p>
-                        {health?.desktop
-                          ? "상단 LifeKit 메뉴에서 ‘AI 설정 파일 위치 열기’를 선택하고 .env 파일에 모델의 주소·모델·API 키를 입력하세요. 저장 후 ‘설정 적용 후 앱 다시 시작’을 선택하세요."
-                          : "backend/.env.example을 backend/.env로 복사한 뒤, 모델의 주소·모델·API 키를 입력하고 서버를 다시 시작하세요."}
-                        <br />
-                        <code>
-                          {health?.configurationLocation || "backend/.env"}
-                        </code>
-                      </p>
-                      <pre className="config-code">
-                        AI_BASE_URL=https://api.openai.com/v1{"\n"}
-                        AI_MODEL=사용할 모델명{"\n"}AI_API_KEY=발급받은 키
-                      </pre>
-                      <p className="help">
-                        AI 분석을 선택하면 추출한 문서 텍스트를 설정한 모델로
-                        전송합니다. Ollama의 로컬 모델도 연결할 수 있습니다.
-                        키는 서버 환경 파일에서만 읽습니다.
-                      </p>
-                      <button
-                        className="button secondary"
-                        disabled={busy}
-                        onClick={() =>
-                          void action(async () => {
-                            await refresh();
-                            setToast("연결 상태를 새로 확인했습니다.");
-                          })
-                        }
-                      >
-                        <RefreshCw size={15} />
-                        상태 새로고침
-                      </button>
-                    </section>
+                    <AISettings
+                      onSaved={(model) =>
+                        setHealth((current) => current && {
+                          ...current,
+                          aiConfigured: Boolean(model),
+                          model: model || null,
+                        })
+                      }
+                    />
                   </div>
                 </>
               )}
@@ -2192,7 +2155,7 @@ function Studio({
                 <p>
                   {health?.aiConfigured
                     ? `설정한 모델 ${health.model}로 문서 텍스트를 전송합니다.`
-                    : "AI가 설정되지 않았습니다. 페이지별 수동 초안으로 생성합니다."}
+                    : "설정 및 데이터에서 AI 모델을 저장하면 사용할 수 있습니다. 지금은 페이지별 수동 초안을 생성합니다."}
                 </p>
               </div>
             </label>
