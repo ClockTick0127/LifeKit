@@ -50,14 +50,10 @@ import { subscribeRunChanges } from "./runSync";
 import type { CloseBehavior } from "./desktop";
 import BackupControls from "./BackupControls";
 import AISettings from "./AISettings";
+import TodayWork, { type TodayFilter } from "./TodayWork";
+import { dateLabel, useToday } from "./dates";
 
-type Page = "home" | "guides" | "studio" | "settings" | "run";
-const today = () => new Date().toLocaleDateString("sv-SE");
-const dateLabel = (date: string) =>
-  new Date(`${date}T12:00:00`).toLocaleDateString("ko-KR", {
-    month: "long",
-    day: "numeric",
-  });
+type Page = "home" | "today" | "guides" | "studio" | "settings" | "run";
 function ProgressBar({ percent }: { percent: number }) {
   return (
     <div className="progress-track">
@@ -265,6 +261,9 @@ function Questions({
 
 export default function App() {
   const backupPending = useRef(false);
+  const runsRevision = useRef(0);
+  const today = useToday();
+  const [todayFilter, setTodayFilter] = useState<TodayFilter>("all");
   const [createRequested, setCreateRequested] = useState(false);
   const createSituation = () => {
     setPage("studio");
@@ -278,7 +277,10 @@ export default function App() {
   const [error, setError] = useState(""),
     [toast, setToast] = useState(""),
     [busy, setBusy] = useState(false),
-    [activeId, setActiveId] = useState<string | null>(null),
+    [runEntry, setRunEntry] = useState<{
+      runId: string;
+      taskId?: string;
+    } | null>(null),
     [startPack, setStartPack] = useState<PackRecord | null>(null),
     [answers, setAnswers] = useState<Answers>({}),
     [runName, setRunName] = useState(""),
@@ -287,14 +289,33 @@ export default function App() {
     [upgrade, setUpgrade] =
       useState<Awaited<ReturnType<typeof api.upgrade>>>(null),
     [upgradeAnswers, setUpgradeAnswers] = useState<Answers>({});
+  const openRun = (runId: string, taskId?: string) => {
+    setRunEntry({ runId, taskId });
+    setPage("run");
+  };
+  const refreshRuns = async (recentRunId?: string) => {
+    const revision = ++runsRevision.current;
+    try {
+      const next = await api.runs();
+      if (revision !== runsRevision.current) return;
+      const recent = next.find((run) => run.id === recentRunId);
+      setRuns(
+        recent ? [recent, ...next.filter((run) => run.id !== recent.id)] : next,
+      );
+    } catch (error) {
+      if (revision === runsRevision.current) throw error;
+    }
+  };
+  const syncRuns = (recentRunId?: string) => {
+    void refreshRuns(recentRunId).catch((e) => setError(e.message));
+  };
   const refresh = async () => {
-    const [p, r, h] = await Promise.all([
+    const [p, h] = await Promise.all([
       api.packs(),
-      api.runs(),
       api.health(),
+      refreshRuns(),
     ]);
     setPacks(p);
-    setRuns(r);
     setHealth(h);
   };
   useEffect(() => {
@@ -304,18 +325,11 @@ export default function App() {
   }, []);
   useEffect(() => {
     // Refresh only runs so another window cannot overwrite an unsaved studio draft.
-    const refreshRuns = () => {
-      api
-        .runs()
-        .then(setRuns)
-        .catch((e) => setError(e.message));
-    };
-    const unsubscribe = subscribeRunChanges(refreshRuns);
+    const unsubscribe = subscribeRunChanges(() => syncRuns());
     const unsubscribeOpen = window.lifeKitDesktop?.onOpenRun((runId) => {
       if (backupPending.current) return;
-      setActiveId(runId);
-      setPage("run");
-      refreshRuns();
+      openRun(runId);
+      syncRuns();
     });
     return () => {
       unsubscribe();
@@ -339,8 +353,15 @@ export default function App() {
       setBusy(false);
     }
   }
-  const updateRun = (run: RunView) =>
-    setRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
+  const updateRun = (run: RunView) => {
+    setRuns((prev) => {
+      const current = prev.find((item) => item.id === run.id);
+      if (current && Date.parse(current.updatedAt) > Date.parse(run.updatedAt))
+        return prev;
+      return [run, ...prev.filter((item) => item.id !== run.id)];
+    });
+    syncRuns(run.id);
+  };
   const updatePack = (record: PackRecord) => {
     setPacks((prev) => [
       record,
@@ -358,11 +379,7 @@ export default function App() {
           other.pack.version > p.pack.version,
       ),
   );
-  const active = runs.find((r) => r.id === activeId);
-  const openRun = (run: RunView) => {
-    setActiveId(run.id);
-    setPage("run");
-  };
+  const active = runs.find((r) => r.id === runEntry?.runId);
   const begin = (record: PackRecord) => {
     setStartPack(record);
     setAnswers(
@@ -391,6 +408,7 @@ export default function App() {
     completed = runs.reduce((s, r) => s + r.completed, 0);
   const nav = [
     { id: "home" as Page, label: "내 대시보드", icon: LayoutDashboard },
+    { id: "today" as Page, label: "오늘 할 일", icon: CalendarDays },
     { id: "guides" as Page, label: "가이드 둘러보기", icon: BookOpen },
     { id: "studio" as Page, label: "상황 스튜디오", icon: FileText },
   ];
@@ -409,6 +427,7 @@ export default function App() {
             <button
               key={item.id}
               className={`nav-item ${page === item.id ? "active" : ""}`}
+              aria-current={page === item.id ? "page" : undefined}
               onClick={() => setPage(item.id)}
             >
               <item.icon size={19} />
@@ -438,8 +457,8 @@ export default function App() {
             .map((r) => (
               <button
                 key={r.id}
-                className={`run-nav ${page === "run" && activeId === r.id ? "selected" : ""}`}
-                onClick={() => openRun(r)}
+                className={`run-nav ${page === "run" && active?.id === r.id ? "selected" : ""}`}
+                onClick={() => openRun(r.id)}
               >
                 <span className="small-dot" />
                 {r.name}
@@ -487,13 +506,15 @@ export default function App() {
             <span>
               {page === "home"
                 ? "대시보드"
-                : page === "guides"
-                  ? "가이드"
-                  : page === "studio"
-                    ? "상황 스튜디오"
-                    : page === "settings"
-                      ? "설정"
-                      : active?.name}
+                : page === "today"
+                  ? "오늘 할 일"
+                  : page === "guides"
+                    ? "가이드"
+                    : page === "studio"
+                      ? "상황 스튜디오"
+                      : page === "settings"
+                        ? "설정"
+                        : active?.name}
             </span>
           </div>
           <div className="topbar-right">
@@ -650,7 +671,7 @@ export default function App() {
                         <button
                           className="run-card"
                           key={run.id}
-                          onClick={() => openRun(run)}
+                          onClick={() => openRun(run.id)}
                         >
                           <div className="card-top">
                             <span className="guide-icon">
@@ -740,10 +761,21 @@ export default function App() {
                   onStudio={createSituation}
                 />
               )}
+              {page === "today" && (
+                <TodayWork
+                  runs={runs}
+                  today={today}
+                  filter={todayFilter}
+                  onFilter={setTodayFilter}
+                  onOpenTask={openRun}
+                />
+              )}
               {page === "run" && active && (
                 <RunWorkspace
                   key={active.id}
                   run={active}
+                  today={today}
+                  initialTaskId={runEntry?.taskId}
                   onRepeat={() => {
                     const record = packs.find(
                       (p) =>
@@ -772,7 +804,8 @@ export default function App() {
                     })
                   }
                   onSource={() => showSource(active.pack)}
-                  onBack={() => setPage("home")}
+                  backLabel={runEntry?.taskId ? "오늘 할 일" : "내 대시보드"}
+                  onBack={() => setPage(runEntry?.taskId ? "today" : "home")}
                   onUpgrade={() =>
                     void action(async () => {
                       const next = await api.upgrade(active.id);
@@ -826,7 +859,7 @@ export default function App() {
                           }}
                           onRestored={async () => {
                             setPage("settings");
-                            setActiveId(null);
+                            setRunEntry(null);
                             setStudioId(null);
                             setStartPack(null);
                             setDocument(null);
@@ -924,7 +957,7 @@ export default function App() {
                 );
                 updateRun(run);
                 setStartPack(null);
-                openRun(run);
+                openRun(run.id);
                 setToast("나에게 맞는 체크리스트를 만들었어요.");
               });
             }}
@@ -1168,29 +1201,41 @@ function GuideLibrary({
 
 function RunWorkspace({
   run,
+  today,
+  initialTaskId,
   busy,
   onChange,
   onSource,
+  backLabel,
   onBack,
   onUpgrade,
   onRepeat,
   onMemo,
 }: {
   run: RunView;
+  today: string;
+  initialTaskId?: string;
   busy: boolean;
   onChange: (id: string, body: unknown) => void;
   onSource: () => void;
+  backLabel: string;
   onBack: () => void;
   onUpgrade: () => void;
   onRepeat: () => void;
   onMemo?: () => void;
 }) {
-  const [selected, setSelected] = useState(run.plan[0]?.id),
-    [filter, setFilter] = useState("all"),
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const [selected, setSelected] = useState(
+    () => run.plan.find((task) => task.id === initialTaskId)?.id ?? run.plan[0]?.id,
+  );
+  const [filter, setFilter] = useState("all"),
     [view, setView] = useState("list"),
     [note, setNote] = useState(""),
     [dueDate, setDueDate] = useState("");
   const task = run.plan.find((t) => t.id === selected);
+  useEffect(() => {
+    if (initialTaskId) detailHeading.current?.focus();
+  }, [initialTaskId]);
   useEffect(() => {
     setNote(task ? run.progress[task.id]?.note || "" : "");
     setDueDate(task?.effectiveDueDate || "");
@@ -1202,7 +1247,8 @@ function RunWorkspace({
   return (
     <>
       <button className="back-link" onClick={onBack}>
-        <ChevronLeft size={16} />내 대시보드
+        <ChevronLeft size={16} />
+        {backLabel}
       </button>
       <div className="page-heading">
         <div>
@@ -1347,7 +1393,7 @@ function RunWorkspace({
                             {t.effectiveDueDate && (
                               <small
                                 className={
-                                  t.effectiveDueDate < today() &&
+                                  t.effectiveDueDate < today &&
                                   t.status !== "done"
                                     ? "overdue"
                                     : ""
@@ -1395,7 +1441,9 @@ function RunWorkspace({
                 </Badge>
                 <span>{task.section}</span>
               </div>
-              <h2>{task.title}</h2>
+              <h2 ref={detailHeading} tabIndex={-1}>
+                {task.title}
+              </h2>
               <p className="task-description">
                 {task.description || "추가 안내가 없습니다."}
               </p>

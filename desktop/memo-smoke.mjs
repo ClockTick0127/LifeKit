@@ -127,12 +127,142 @@ export async function memoSmokeTest({
     "!document.querySelector('input').checked && document.querySelectorAll('input')[1].disabled",
     "메인에서 메모로 동기화",
   );
+
+  const request = async (route, method = "GET", body) => {
+    const response = await fetch(`${baseURL}/api${route}`, {
+      method,
+      headers: { "Content-Type": "application/json", Origin: baseURL },
+      body: JSON.stringify(body),
+    });
+    assert.ok(response.ok, `${route}: ${response.status}`);
+    return response.json();
+  };
+  const currentRun = await request(`/runs/${entry.runId}`);
+  const firstTaskId = currentRun.plan[0].id;
+  const today = new Date();
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const dueToday = today.toLocaleDateString("sv-SE");
+  const dueTomorrow = tomorrow.toLocaleDateString("sv-SE");
+  const setDeadline = (id) =>
+    request(`/runs/${id}/tasks/${firstTaskId}`, "PATCH", { dueDate: dueToday });
+  await setDeadline(currentRun.id);
+  const record = (await request("/packs")).find(
+    ({ pack }) =>
+      pack.id === currentRun.pack.id &&
+      pack.version === currentRun.pack.version,
+  );
+  assert.ok(record);
+  const repeatName = restarted ? "마감일 반복 재시작 검사" : "마감일 반복 검사";
+  for (let i = 0; i < 2; i++) {
+    const copy = await request("/runs", "POST", {
+      recordId: record.recordId,
+      name: repeatName,
+      answers: currentRun.answers,
+    });
+    await setDeadline(copy.id);
+  }
+
+  await findButton(mainWindow, "오늘 할 일");
+  await evaluate(mainWindow, "window.dispatchEvent(new Event('focus'))");
+  const rows = (name) =>
+    `[...document.querySelectorAll('.today-task')].filter(b => b.querySelector('small').textContent.startsWith(${JSON.stringify(name)}))`;
+  const targetRow = `${rows(currentRun.name)}[0]`;
+  const repeatRows = rows(repeatName);
+  await visible(
+    mainWindow,
+    `${repeatRows}.length === 2`,
+    "동일 이름 실행 표시",
+  );
+  const labels = await evaluate(
+    mainWindow,
+    `${repeatRows}.map(b => b.querySelector('small').textContent)`,
+  );
+  assert.match(labels[0], /1번째 실행/);
+  assert.match(labels[1], /2번째 실행/);
+
+  const holdRunsRead = async () => {
+    await evaluate(
+      mainWindow,
+      `(() => {
+      const fetchRuns = window.fetch;
+      window.fetch = async (url, options) => {
+        if (url !== '/api/runs') return fetchRuns(url, options);
+        window.fetch = fetchRuns;
+        const response = await fetchRuns(url, options);
+        const data = await response.json();
+        response.json = async () => data;
+        await new Promise(resolve => { window.releaseRunsRead = resolve; });
+        return response;
+      };
+      window.dispatchEvent(new Event('focus'));
+    })()`,
+    );
+    await visible(
+      mainWindow,
+      "typeof window.releaseRunsRead === 'function'",
+      "이전 실행 목록 응답 대기",
+    );
+  };
+  const releaseRunsRead = () =>
+    evaluate(
+      mainWindow,
+      `new Promise(resolve => {
+    window.releaseRunsRead();
+    delete window.releaseRunsRead;
+    setTimeout(resolve, 100);
+  })`,
+    );
+
+  await clickWhenReady(mainWindow, targetRow, "오늘 할 일에서 날짜 편집 열기");
+  const dateInput = "document.querySelector('.task-detail input[type=date]')";
+  await visible(
+    mainWindow,
+    `${dateInput}?.value === ${JSON.stringify(dueToday)}`,
+    "기존 목표 날짜",
+  );
+  await holdRunsRead();
+  await evaluate(
+    mainWindow,
+    `(() => {
+    const input = ${dateInput};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(dueTomorrow)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`,
+  );
+  await findButton(mainWindow, "날짜·메모 저장");
+  await waitFor(
+    async () =>
+      (await request(`/runs/${currentRun.id}`)).progress[firstTaskId]
+        ?.dueDate === dueTomorrow,
+    "목표 날짜 저장 확인",
+  );
+  await visible(
+    mainWindow,
+    "[...document.querySelectorAll('.task-detail button')].some(b => b.textContent.includes('날짜·메모 저장') && !b.disabled)",
+    "날짜 저장 완료",
+  );
+  await releaseRunsRead();
+  assert.equal(await evaluate(mainWindow, `${dateInput}.value`), dueTomorrow);
+  await findButton(mainWindow, "오늘 할 일");
+  await visible(
+    mainWindow,
+    `Boolean(${targetRow}?.closest('.today-group.upcoming'))`,
+    "바뀐 날짜 분류",
+  );
+
+  await holdRunsRead();
   await click(memo, 'input[type="checkbox"]');
   await visible(
     memo,
     "document.querySelector('input').checked && !document.querySelector('input').disabled",
     "메모 저장 완료",
   );
+  await visible(mainWindow, `!(${targetRow})`, "완료한 작업 숨김");
+  await releaseRunsRead();
+  assert.equal(await evaluate(mainWindow, `Boolean(${targetRow})`), false);
+  await findButton(mainWindow, "서버 순서 검사");
   await click(memo, ".memo-task-text");
   await visible(
     memo,
@@ -270,6 +400,8 @@ export async function memoSmokeTest({
     "expand and collapse with display boundary clamping",
     "checkbox save and prerequisite locks",
     "bidirectional main and memo progress synchronization",
+    "latest deadline and checklist completion survive older runs responses",
+    "repeated runs with the same name are distinguishable in Today",
     "task details and completed state",
     "always-on-top toggle",
     "open the same run in the main window",
