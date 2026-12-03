@@ -57,6 +57,19 @@ export const PackSchema = z.object({
   questions: z.array(QuestionSchema).max(50),
   tasks: z.array(TaskSchema).min(1).max(200),
 });
+const QuickChecklistPackSchema = PackSchema.extend({
+  executionMode: z.literal("checklist"),
+  questions: z.array(QuestionSchema).max(0),
+  tasks: z.array(TaskSchema).max(200),
+}).refine(
+  ({ tasks }) =>
+    new Set(tasks.map((task) => task.id)).size === tasks.length &&
+    tasks.every(
+      (task) =>
+        !task.dependsOn.length && !task.when.length && !task.sources.length,
+    ),
+  "간편 체크리스트의 할 일과 ID를 확인하세요.",
+);
 export type Pack = z.infer<typeof PackSchema>;
 export type Task = Pack["tasks"][number];
 export type Answers = Record<string, string | boolean>;
@@ -80,11 +93,18 @@ export type PackRecord = {
 export type Run = {
   id: string;
   name: string;
+  kind?: "quick-checklist";
   pack: Pack;
   answers: Answers;
   progress: Progress;
   createdAt: string;
   updatedAt: string;
+};
+export type ChecklistTemplate = {
+  id: string;
+  title: string;
+  category: string;
+  tasks: string[];
 };
 export type RunView = Run & {
   plan: TaskState[];
@@ -151,6 +171,10 @@ export function validatePack(input: unknown): Pack {
   };
   pack.tasks.forEach((t) => visit(t.id));
   return pack;
+}
+
+export function validateQuickChecklistPack(input: unknown): Pack {
+  return QuickChecklistPackSchema.parse(input);
 }
 
 export function validateAnswers(pack: Pack, input: unknown): Answers {

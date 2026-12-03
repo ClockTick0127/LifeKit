@@ -23,7 +23,7 @@ import {
   Leaf,
   Search,
   ExternalLink,
-  CheckCheck,
+  Copy,
   LoaderCircle,
   RefreshCw,
   Pencil,
@@ -46,6 +46,7 @@ import {
 } from "@lifekit/core";
 import { api, downloadJSON, type Health, type DocumentView } from "./api";
 import ScenarioCreator from "./ScenarioCreator";
+import QuickChecklistCreator from "./QuickChecklistCreator";
 import { subscribeRunChanges } from "./runSync";
 import type { CloseBehavior } from "./desktop";
 import BackupControls from "./BackupControls";
@@ -54,6 +55,21 @@ import TodayWork, { type TodayFilter } from "./TodayWork";
 import { dateLabel, useToday } from "./dates";
 
 type Page = "home" | "today" | "guides" | "studio" | "settings" | "run";
+function checklistMarkdown(run: RunView) {
+  const escape = (value: string) =>
+    value.replace(/\s*[\r\n]+\s*/g, " ").replace(/[\\[\]*_~<>#&\x60]/g, "\\$&");
+  return [
+    "# " + escape(run.name),
+    "",
+    ...run.plan.map(
+      (task) =>
+        "- [" +
+        (task.status === "done" ? "x" : " ") +
+        "] " +
+        escape(task.title),
+    ),
+  ].join("\n");
+}
 function ProgressBar({ percent }: { percent: number }) {
   return (
     <div className="progress-track">
@@ -142,21 +158,26 @@ function Modal({
   children,
   onClose,
   wide = false,
+  initialFocus,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  initialFocus?: string;
 }) {
+  const dialog = useRef<HTMLElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") close.current();
       if (e.key === "Tab") {
         const items = Array.from(
-          document.querySelectorAll<HTMLElement>(
-            ".modal button:not(:disabled), .modal input, .modal select, .modal textarea, .modal a",
-          ),
+          dialog.current?.querySelectorAll<HTMLElement>(
+            "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]",
+          ) ?? [],
         );
         if (items.length) {
           const first = items[0],
@@ -172,7 +193,9 @@ function Modal({
       }
     };
     document.addEventListener("keydown", key);
-    document.querySelector<HTMLElement>(".modal button")?.focus();
+    dialog.current
+      ?.querySelector<HTMLElement>(initialFocus ?? "button")
+      ?.focus();
     const old = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -189,6 +212,7 @@ function Modal({
       }}
     >
       <section
+        ref={dialog}
         className={`modal ${wide ? "wide" : ""}`}
         role="dialog"
         aria-modal="true"
@@ -264,6 +288,11 @@ export default function App() {
   const runsRevision = useRef(0);
   const today = useToday();
   const [todayFilter, setTodayFilter] = useState<TodayFilter>("all");
+  const [quickCreate, setQuickCreate] = useState(false);
+  const startChecklist = () => {
+    setError("");
+    setQuickCreate(true);
+  };
   const [createRequested, setCreateRequested] = useState(false);
   const createSituation = () => {
     setPage("studio");
@@ -380,6 +409,9 @@ export default function App() {
       ),
   );
   const active = runs.find((r) => r.id === runEntry?.runId);
+  const recentRuns = [...runs].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
   const begin = (record: PackRecord) => {
     setStartPack(record);
     setAnswers(
@@ -401,13 +433,8 @@ export default function App() {
       );
     else setToast("이 가이드는 연결된 원문 문서가 없습니다.");
   };
-  const ready = runs.reduce(
-      (s, r) => s + r.plan.filter((t) => t.status === "ready").length,
-      0,
-    ),
-    completed = runs.reduce((s, r) => s + r.completed, 0);
   const nav = [
-    { id: "home" as Page, label: "내 대시보드", icon: LayoutDashboard },
+    { id: "home" as Page, label: "내 체크리스트", icon: LayoutDashboard },
     { id: "today" as Page, label: "오늘 할 일", icon: CalendarDays },
     { id: "guides" as Page, label: "가이드 둘러보기", icon: BookOpen },
     { id: "studio" as Page, label: "상황 스튜디오", icon: FileText },
@@ -442,17 +469,18 @@ export default function App() {
           ))}
         </nav>
         <div className="sidebar-section">
-          <span>진행 중인 가이드</span>
+          <span>진행 중인 체크리스트</span>
           <button
             className="icon-button"
-            aria-label="가이드 추가"
-            onClick={() => setPage("guides")}
+            aria-label="체크리스트 추가"
+            disabled={loading || busy}
+            onClick={startChecklist}
           >
             <Plus size={16} />
           </button>
         </div>
         <div className="sidebar-runs">
-          {runs
+          {recentRuns
             .filter((r) => r.percent < 100)
             .map((r) => (
               <button
@@ -467,9 +495,7 @@ export default function App() {
             ))}
           {!runs.some((r) => r.percent < 100) && (
             <p className="sidebar-hint">
-              나에게 맞는 가이드를
-              <br />
-              추가해 보세요.
+              진행 중인 체크리스트가 여기에 표시됩니다.
             </p>
           )}
         </div>
@@ -505,7 +531,7 @@ export default function App() {
             <ChevronRight size={14} />
             <span>
               {page === "home"
-                ? "대시보드"
+                ? "내 체크리스트"
                 : page === "today"
                   ? "오늘 할 일"
                   : page === "guides"
@@ -557,106 +583,14 @@ export default function App() {
                 <>
                   <div className="page-heading">
                     <div>
-                      <div className="eyebrow">YOUR NEXT CHAPTER</div>
-                      <h1>복잡한 준비를, 한 단계씩.</h1>
-                      <p>
-                        해야 할 일을 정리하고, 오늘의 작은 진전을 만들어 보세요.
-                      </p>
+                      <h1>내 체크리스트</h1>
                     </div>
-                    <button
-                      className="button primary"
-                      onClick={() => setPage("guides")}
-                    >
-                      <Plus size={18} />새 가이드 시작
+                    <button className="button primary" onClick={startChecklist}>
+                      <Plus size={18} />새 체크리스트
                     </button>
                   </div>
-                  <div className="hero-panel">
-                    <div>
-                      <Badge tone="green">
-                        <Sparkles size={12} /> 나의 생활을 위한 실행 가이드
-                      </Badge>
-                      <h2>
-                        새로운 시작에 필요한 것들,
-                        <br />
-                        LifeKit이 함께 정리해요.
-                      </h2>
-                      <p>
-                        서버 실행 순서부터 지원 서류 제출까지.
-                        <br />
-                        준비부터 완료까지, 놓치는 단계 없이.
-                      </p>
-                      <button className="text-button" onClick={createSituation}>
-                        내 상황 직접 만들기 <ArrowRight size={17} />
-                      </button>
-                    </div>
-                    <div className="hero-art" aria-hidden="true">
-                      <div className="orbit orbit-one" />
-                      <div className="orbit orbit-two" />
-                      <div className="floating-note note-one">
-                        <span className="art-check">
-                          <Check size={18} />
-                        </span>
-                        <div>
-                          <b>첫 번째 준비 완료</b>
-                          <span className="art-line" />
-                        </div>
-                      </div>
-                      <div className="floating-note note-two">
-                        <span className="art-leaf">
-                          <Leaf size={21} />
-                        </span>
-                        <div>
-                          <b>나에게 필요한 단계만</b>
-                          <span className="art-line short" />
-                        </div>
-                      </div>
-                      <div className="art-spark">✦</div>
-                      <div className="art-caption">A LITTLE MORE READY.</div>
-                    </div>
-                  </div>
-                  <div className="stats-grid">
-                    <div className="stat-card">
-                      <span className="stat-icon lavender">
-                        <BookOpen size={21} />
-                      </span>
-                      <div>
-                        <p>진행 중인 가이드</p>
-                        <strong>
-                          {runs.filter((r) => r.percent < 100).length}
-                          <small>개</small>
-                        </strong>
-                      </div>
-                    </div>
-                    <div className="stat-card">
-                      <span className="stat-icon green">
-                        <ListChecks size={21} />
-                      </span>
-                      <div>
-                        <p>지금 할 수 있는 작업</p>
-                        <strong>
-                          {ready}
-                          <small>개</small>
-                        </strong>
-                      </div>
-                      <Badge tone="green">준비 완료</Badge>
-                    </div>
-                    <div className="stat-card">
-                      <span className="stat-icon peach">
-                        <CheckCheck size={21} />
-                      </span>
-                      <div>
-                        <p>완료한 작업</p>
-                        <strong>
-                          {completed}
-                          <small>개</small>
-                        </strong>
-                      </div>
-                    </div>
-                  </div>
                   <div className="section-heading">
-                    <h2>
-                      나의 가이드 <span>{runs.length}</span>
-                    </h2>
+                    <h2>최근 사용한 목록</h2>
                     <button
                       className="text-button muted"
                       onClick={() => setPage("guides")}
@@ -667,7 +601,7 @@ export default function App() {
                   </div>
                   {runs.length ? (
                     <div className="guide-grid">
-                      {runs.map((run) => (
+                      {recentRuns.map((run) => (
                         <button
                           className="run-card"
                           key={run.id}
@@ -675,7 +609,11 @@ export default function App() {
                         >
                           <div className="card-top">
                             <span className="guide-icon">
-                              <BookOpen size={24} />
+                              {run.kind === "quick-checklist" ? (
+                                <ListChecks size={24} />
+                              ) : (
+                                <BookOpen size={24} />
+                              )}
                             </span>
                             <Badge
                               tone={run.percent === 100 ? "green" : "lavender"}
@@ -684,15 +622,20 @@ export default function App() {
                             </Badge>
                           </div>
                           <span className="card-category">
-                            {run.pack.category} · v{run.pack.version}
+                            {run.pack.category}
+                            {run.kind !== "quick-checklist" &&
+                              ` · v${run.pack.version}`}
                           </span>
                           <h3>{run.name}</h3>
                           <p>
                             {run.plan.find((t) => t.status === "ready")
                               ?.title ||
-                              (run.percent === 100
-                                ? "모든 준비를 마쳤어요. 수고했어요!"
-                                : "다음 단계를 확인해 보세요.")}
+                              (run.kind === "quick-checklist" &&
+                              run.total === 0
+                                ? "할 일을 추가해 보세요."
+                                : run.percent === 100
+                                  ? "모든 준비를 마쳤어요. 수고했어요!"
+                                  : "다음 단계를 확인해 보세요.")}
                           </p>
                           <div className="progress-label">
                             <span>
@@ -707,30 +650,10 @@ export default function App() {
                           </div>
                         </button>
                       ))}
-                      <button
-                        className="add-card"
-                        onClick={() => setPage("guides")}
-                      >
-                        <span>
-                          <Plus size={24} />
-                        </span>
-                        <b>다음 시작을 준비해 보세요</b>
-                        <p>나에게 필요한 가이드 찾아보기</p>
-                      </button>
                     </div>
                   ) : (
-                    <Empty title="아직 시작한 가이드가 없어요">
-                      <p>
-                        서버 실행·서류 제출 상황을 선택하거나 내 상황을 직접
-                        만들어 보세요.
-                      </p>
-                      <button
-                        className="button primary"
-                        onClick={() => setPage("guides")}
-                      >
-                        첫 가이드 시작하기
-                        <ArrowRight size={16} />
-                      </button>
+                    <Empty title="아직 시작한 체크리스트가 없어요">
+                      <p>첫 할 일을 직접 적거나 생활 템플릿에서 시작하세요.</p>
                     </Empty>
                   )}
                   <div className="bottom-tip">
@@ -803,8 +726,32 @@ export default function App() {
                       updateRun(await api.task(active.id, taskId, body));
                     })
                   }
+                  onAddTask={(title, onAdded) =>
+                    void action(async () => {
+                      updateRun(await api.addChecklistTask(active.id, title));
+                      onAdded();
+                    })
+                  }
+                  onDeleteTask={(taskId) =>
+                    void action(async () => {
+                      updateRun(
+                        await api.deleteChecklistTask(active.id, taskId),
+                      );
+                    })
+                  }
+                  onCopyMarkdown={() =>
+                    void action(async () => {
+                      const markdown = checklistMarkdown(active);
+                      if (window.lifeKitDesktop) {
+                        await window.lifeKitDesktop.copyText(markdown);
+                      } else {
+                        await navigator.clipboard.writeText(markdown);
+                      }
+                      setToast("Markdown 체크리스트를 복사했어요.");
+                    })
+                  }
                   onSource={() => showSource(active.pack)}
-                  backLabel={runEntry?.taskId ? "오늘 할 일" : "내 대시보드"}
+                  backLabel={runEntry?.taskId ? "오늘 할 일" : "내 체크리스트"}
                   onBack={() => setPage(runEntry?.taskId ? "today" : "home")}
                   onUpgrade={() =>
                     void action(async () => {
@@ -939,6 +886,27 @@ export default function App() {
           <span>LOCAL FIRST / OPEN SOURCE</span>
         </footer>
       </div>
+      {quickCreate && (
+        <Modal
+          title="새 체크리스트"
+          initialFocus="#quick-checklist-name"
+          onClose={() => {
+            if (!busy) setQuickCreate(false);
+          }}
+        >
+          <QuickChecklistCreator
+            busy={busy}
+            onCreate={(input) =>
+              void action(async () => {
+                const run = await api.createChecklist(input);
+                updateRun(run);
+                setQuickCreate(false);
+                openRun(run.id);
+              })
+            }
+          />
+        </Modal>
+      )}
       {startPack && (
         <Modal
           title="상황 실행 시작하기"
@@ -1205,6 +1173,9 @@ function RunWorkspace({
   initialTaskId,
   busy,
   onChange,
+  onAddTask,
+  onDeleteTask,
+  onCopyMarkdown,
   onSource,
   backLabel,
   onBack,
@@ -1217,6 +1188,9 @@ function RunWorkspace({
   initialTaskId?: string;
   busy: boolean;
   onChange: (id: string, body: unknown) => void;
+  onAddTask: (title: string, onAdded: () => void) => void;
+  onDeleteTask: (id: string) => void;
+  onCopyMarkdown: () => void;
   onSource: () => void;
   backLabel: string;
   onBack: () => void;
@@ -1224,22 +1198,36 @@ function RunWorkspace({
   onRepeat: () => void;
   onMemo?: () => void;
 }) {
+  const quick = run.kind === "quick-checklist";
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const [selected, setSelected] = useState(
-    () => run.plan.find((task) => task.id === initialTaskId)?.id ?? run.plan[0]?.id,
+    () =>
+      run.plan.find((task) => task.id === initialTaskId)?.id ?? run.plan[0]?.id,
   );
   const [filter, setFilter] = useState("all"),
     [view, setView] = useState("list"),
+    [newTask, setNewTask] = useState(""),
+    [deleteTask, setDeleteTask] = useState<TaskState | null>(null),
+    [title, setTitle] = useState(""),
     [note, setNote] = useState(""),
     [dueDate, setDueDate] = useState("");
-  const task = run.plan.find((t) => t.id === selected);
+  const task =
+    run.plan.find((t) => t.id === selected) ??
+    (quick ? run.plan[0] : undefined);
+  const taskId = task?.id;
+  const savedTitle = task?.title ?? "";
+  const savedNote = taskId ? (run.progress[taskId]?.note ?? "") : "";
+  const savedDueDate = task?.effectiveDueDate ?? "";
   useEffect(() => {
     if (initialTaskId) detailHeading.current?.focus();
   }, [initialTaskId]);
   useEffect(() => {
-    setNote(task ? run.progress[task.id]?.note || "" : "");
-    setDueDate(task?.effectiveDueDate || "");
-  }, [selected, run.updatedAt]);
+    setTitle(savedTitle);
+  }, [taskId, savedTitle]);
+  useEffect(() => {
+    setNote(savedNote);
+    setDueDate(savedDueDate);
+  }, [taskId, savedNote, savedDueDate]);
   const visible = run.plan.filter(
     (t) => filter === "all" || t.status === filter,
   );
@@ -1252,11 +1240,13 @@ function RunWorkspace({
       </button>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">
-            {run.pack.category.toUpperCase()} / VERSION {run.pack.version}
-          </div>
+          {!quick && (
+            <div className="eyebrow">
+              {run.pack.category.toUpperCase()} / VERSION {run.pack.version}
+            </div>
+          )}
           <h1>{run.name}</h1>
-          <p>{run.pack.description}</p>
+          {run.pack.description && <p>{run.pack.description}</p>}
         </div>
         <div className="button-group">
           {onMemo && (
@@ -1272,18 +1262,30 @@ function RunWorkspace({
           <button
             className="button secondary"
             disabled={busy}
-            onClick={onRepeat}
+            onClick={onCopyMarkdown}
           >
-            <RefreshCw size={16} />새 실행 시작
+            <Copy size={16} />
+            Markdown 복사
           </button>
-          <button
-            className="button secondary"
-            disabled={busy}
-            onClick={onUpgrade}
-          >
-            <GitBranch size={16} />
-            버전 확인
-          </button>
+          {!quick && (
+            <>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={onRepeat}
+              >
+                <RefreshCw size={16} />새 실행 시작
+              </button>
+              <button
+                className="button secondary"
+                disabled={busy}
+                onClick={onUpgrade}
+              >
+                <GitBranch size={16} />
+                버전 확인
+              </button>
+            </>
+          )}
         </div>
       </div>
       <div className="run-summary panel">
@@ -1293,9 +1295,11 @@ function RunWorkspace({
         <div className="summary-progress">
           <div className="progress-label">
             <b>
-              {run.percent === 100
-                ? "모든 준비를 완료했어요!"
-                : "나의 준비 현황"}
+              {quick
+                ? "체크리스트 진행률"
+                : run.percent === 100
+                  ? "모든 준비를 완료했어요!"
+                  : "나의 준비 현황"}
             </b>
             <span>
               {run.completed} / {run.total} 작업 완료{" "}
@@ -1311,6 +1315,36 @@ function RunWorkspace({
       </div>
       <div className="workspace-grid">
         <section className="checklist-panel panel">
+          {quick && (
+            <form
+              className="quick-task-add"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!newTask.trim()) return;
+                onAddTask(newTask.trim(), () => {
+                  setNewTask("");
+                  if (filter === "done") setFilter("all");
+                });
+              }}
+            >
+              <input
+                aria-label="새 할 일"
+                placeholder="할 일을 입력하세요"
+                maxLength={200}
+                value={newTask}
+                readOnly={busy}
+                onChange={(event) => setNewTask(event.target.value)}
+                required
+              />
+              <button
+                className="button primary"
+                disabled={busy || !newTask.trim()}
+              >
+                <Plus size={16} />
+                추가
+              </button>
+            </form>
+          )}
           <div className="checklist-toolbar">
             <div className="segmented">
               <button
@@ -1320,13 +1354,15 @@ function RunWorkspace({
                 <ListChecks size={15} />
                 체크리스트
               </button>
-              <button
-                className={view === "flow" ? "active" : ""}
-                onClick={() => setView("flow")}
-              >
-                <GitBranch size={15} />
-                절차 흐름
-              </button>
+              {!quick && (
+                <button
+                  className={view === "flow" ? "active" : ""}
+                  onClick={() => setView("flow")}
+                >
+                  <GitBranch size={15} />
+                  절차 흐름
+                </button>
+              )}
             </div>
             <select
               aria-label="작업 상태 필터"
@@ -1335,7 +1371,7 @@ function RunWorkspace({
             >
               <option value="all">전체 작업</option>
               <option value="ready">진행 가능</option>
-              <option value="blocked">대기 중</option>
+              {!quick && <option value="blocked">대기 중</option>}
               <option value="done">완료</option>
             </select>
           </div>
@@ -1360,7 +1396,7 @@ function RunWorkspace({
                     .filter((t) => t.section === section)
                     .map((t) => (
                       <div
-                        className={`task-row ${selected === t.id ? "selected" : ""} ${t.status === "done" ? "complete" : ""}`}
+                        className={`task-row ${taskId === t.id ? "selected" : ""} ${t.status === "done" ? "complete" : ""}`}
                         key={t.id}
                       >
                         <button
@@ -1411,8 +1447,18 @@ function RunWorkspace({
                 </div>
               ))}
               {!visible.length && (
-                <Empty title="이 상태의 작업이 없어요">
-                  <p>다른 상태를 선택해 보세요.</p>
+                <Empty
+                  title={
+                    run.total === 0 && quick
+                      ? "할 일이 없어요"
+                      : "이 상태의 작업이 없어요"
+                  }
+                >
+                  <p>
+                    {run.total === 0 && quick
+                      ? "위 입력란에 할 일을 적어 추가하세요."
+                      : "다른 상태를 선택해 보세요."}
+                  </p>
                 </Empty>
               )}
             </div>
@@ -1444,9 +1490,11 @@ function RunWorkspace({
               <h2 ref={detailHeading} tabIndex={-1}>
                 {task.title}
               </h2>
-              <p className="task-description">
-                {task.description || "추가 안내가 없습니다."}
-              </p>
+              {(!quick || task.description) && (
+                <p className="task-description">
+                  {task.description || "추가 안내가 없습니다."}
+                </p>
+              )}
               {!!task.preparations.length && (
                 <div className="detail-section">
                   <h4>준비할 것</h4>
@@ -1512,7 +1560,34 @@ function RunWorkspace({
                   </button>
                 </div>
               )}
-              <div className="detail-section">
+              <form
+                className="detail-section"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (quick && !title.trim()) return;
+                  onChange(task.id, {
+                    ...(quick && title.trim() !== savedTitle
+                      ? { title: title.trim() }
+                      : {}),
+                    ...(!quick || note !== savedNote ? { note } : {}),
+                    ...(!quick || dueDate !== savedDueDate
+                      ? { dueDate: dueDate || null }
+                      : {}),
+                  });
+                }}
+              >
+                {quick && (
+                  <label className="field">
+                    <span>할 일 이름</span>
+                    <input
+                      value={title}
+                      required
+                      maxLength={200}
+                      readOnly={busy}
+                      onChange={(event) => setTitle(event.target.value)}
+                    />
+                  </label>
+                )}
                 <label className="field">
                   <span>
                     <CalendarDays size={14} />
@@ -1521,6 +1596,7 @@ function RunWorkspace({
                   <input
                     type="date"
                     value={dueDate}
+                    readOnly={busy}
                     onChange={(e) => setDueDate(e.target.value)}
                   />
                 </label>
@@ -1531,20 +1607,25 @@ function RunWorkspace({
                     maxLength={4000}
                     placeholder="준비하면서 기억할 내용을 적어 두세요."
                     value={note}
+                    readOnly={busy}
                     onChange={(e) => setNote(e.target.value)}
                   />
                 </label>
                 <button
                   className="button secondary full"
-                  disabled={busy}
-                  onClick={() =>
-                    onChange(task.id, { note, dueDate: dueDate || null })
+                  disabled={
+                    busy ||
+                    (quick &&
+                      (!title.trim() ||
+                        (title.trim() === savedTitle &&
+                          note === savedNote &&
+                          dueDate === savedDueDate)))
                   }
                 >
                   <Save size={15} />
-                  날짜·메모 저장
+                  {quick ? "할 일 저장" : "날짜·메모 저장"}
                 </button>
-              </div>
+              </form>
               <button
                 className="button primary full"
                 disabled={busy || task.status === "blocked"}
@@ -1565,19 +1646,58 @@ function RunWorkspace({
                       ? "제출 완료로 표시"
                       : "이 작업 완료하기"}
               </button>
-              {task.status === "done" && (
+              {!quick && task.status === "done" && (
                 <p className="help">
                   완료를 취소하면 후속 작업도 다시 확인 상태가 됩니다.
                 </p>
               )}
+              {quick && (
+                <button
+                  className="button secondary full"
+                  disabled={busy}
+                  onClick={() => setDeleteTask(task)}
+                >
+                  <Trash2 size={16} />할 일 삭제
+                </button>
+              )}
             </>
           ) : (
             <Empty title="작업을 선택하세요">
-              <p>작업별 안내와 원문을 확인할 수 있어요.</p>
+              <p>
+                {quick
+                  ? "할 일을 선택하면 이름, 날짜와 메모를 편집할 수 있어요."
+                  : "작업별 안내와 원문을 확인할 수 있어요."}
+              </p>
             </Empty>
           )}
         </aside>
       </div>
+      {deleteTask && (
+        <Modal title="할 일 삭제" onClose={() => setDeleteTask(null)}>
+          <p>
+            ‘{deleteTask.title}’을 목록에서 삭제할까요? 이 할 일의 완료 기록과
+            메모도 삭제됩니다.
+          </p>
+          <div className="button-group">
+            <button
+              className="button secondary"
+              onClick={() => setDeleteTask(null)}
+            >
+              취소
+            </button>
+            <button
+              className="button danger"
+              disabled={busy}
+              onClick={() => {
+                setDeleteTask(null);
+                onDeleteTask(deleteTask.id);
+              }}
+            >
+              삭제
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

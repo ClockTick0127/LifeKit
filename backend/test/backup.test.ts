@@ -115,6 +115,7 @@ test("WAL에 저장된 가이드 버전, 실행 기록과 PDF를 다른 저장 �
     assert.equal(existsSync(`${backupPath}-shm`), false);
     const snapshot = new DatabaseSync(backupPath);
     try {
+      snapshot.exec("PRAGMA user_version = 1");
       snapshot
         .prepare(
           "UPDATE documents SET pages = json_set(pages, '$[0].extra', 1) WHERE id = ?",

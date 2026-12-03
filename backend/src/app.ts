@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { z } from "zod";
 import {
   validatePack,
+  validateQuickChecklistPack,
   validateAnswers,
   buildPlan,
   invalidateFrom,
@@ -15,7 +16,7 @@ import {
   type RunView,
 } from "@lifekit/core";
 import type { Store } from "./store.js";
-import { scenarioTemplates } from "./templates.js";
+import { checklistTemplates, scenarioTemplates } from "./templates.js";
 import {
   CompatibleAIAdapter,
   extractPDF,
@@ -27,6 +28,24 @@ import {
   createAISettings,
   type AIConfig,
 } from "./ai-settings.js";
+
+const checklistTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\r\n]+$/);
+const checklistTaskTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[^\r\n]+$/);
+const checklistTask = (title: string) => ({
+  id: "task-" + randomUUID(),
+  title,
+  section: "할 일",
+});
 
 export function createApp(
   store: Store,
@@ -124,16 +143,31 @@ export function createApp(
     if (!run) throw new Error("진행 기록을 찾을 수 없습니다.");
     return run;
   };
+  const requireQuickChecklist = (run: Run) => {
+    if (run.kind !== "quick-checklist")
+      throw new Error("간편 체크리스트에서만 할 일을 직접 편집할 수 있습니다.");
+  };
   const view = (run: Run): RunView => {
-    const plan = buildPlan(run.pack, run.answers, run.progress),
-      completed = plan.filter((t) => t.status === "done").length;
+    const plan = buildPlan(run.pack, run.answers, run.progress);
+    const total = plan.length;
+    const completed = plan.filter((t) => t.status === "done").length;
     return {
       ...run,
       plan,
       completed,
-      total: plan.length,
-      percent: plan.length ? Math.round((completed / plan.length) * 100) : 100,
+      total,
+      percent:
+        total === 0 && run.kind === "quick-checklist"
+          ? 0
+          : completed === total
+            ? 100
+            : Math.min(99, Math.round((completed / total) * 100)),
     };
+  };
+  const saveRunView = (run: Run) => {
+    run.updatedAt = new Date().toISOString();
+    store.saveRun(run);
+    return view(run);
   };
   app.get("/api/health", (_req, res) => {
     const { model } = aiSettings.publicView;
@@ -292,6 +326,47 @@ export function createApp(
     res.status(201).json(next);
   });
   app.get("/api/runs", (_req, res) => res.json(store.runs().map(view)));
+  app.get("/api/runs/checklist-templates", (_req, res) =>
+    res.json(checklistTemplates),
+  );
+  app.post("/api/runs/checklist", (req, res) => {
+    const { name, firstTask, templateId } = z
+      .object({
+        name: checklistTitle,
+        firstTask: checklistTaskTitle.optional(),
+        templateId: z.string().max(80).optional(),
+      })
+      .parse(req.body);
+    const template = checklistTemplates.find((item) => item.id === templateId);
+    if (templateId !== undefined && !template)
+      throw new Error("생활 템플릿을 찾을 수 없습니다.");
+    const titles = [...(template?.tasks ?? [])];
+    if (firstTask) titles.push(firstTask);
+    if (!titles.length) throw new Error("첫 할 일을 입력하세요.");
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const run: Run = {
+      id,
+      name,
+      kind: "quick-checklist",
+      pack: validateQuickChecklistPack({
+        schemaVersion: 1,
+        id: "checklist-" + id,
+        version: 1,
+        title: name,
+        category: template?.category ?? "체크리스트",
+        executionMode: "checklist",
+        questions: [],
+        tasks: titles.map(checklistTask),
+      }),
+      answers: {},
+      progress: {},
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.saveRun(run);
+    res.status(201).json(view(run));
+  });
   app.post("/api/runs", (req, res) => {
     const body = z
       .object({
@@ -320,9 +395,20 @@ export function createApp(
   app.get("/api/runs/:id", (req, res) =>
     res.json(view(runRecord(req.params.id))),
   );
+  app.post("/api/runs/:id/tasks", (req, res) => {
+    const run = runRecord(req.params.id);
+    requireQuickChecklist(run);
+    const { title } = z.object({ title: checklistTaskTitle }).parse(req.body);
+    run.pack = validateQuickChecklistPack({
+      ...run.pack,
+      tasks: [...run.pack.tasks, checklistTask(title)],
+    });
+    res.status(201).json(saveRunView(run));
+  });
   app.patch("/api/runs/:id/tasks/:taskId", (req, res) => {
     const body = z
       .object({
+        title: checklistTaskTitle.optional(),
         done: z.boolean().optional(),
         note: z.string().max(4000).optional(),
         dueDate: z.iso.date().nullable().optional(),
@@ -334,29 +420,52 @@ export function createApp(
       (t) => t.id === taskId,
     );
     if (!task) throw new Error("이 절차에 해당하는 작업이 없습니다.");
+    if (body.title !== undefined) {
+      requireQuickChecklist(run);
+      const title = body.title;
+      run.pack.tasks = run.pack.tasks.map((item) =>
+        item.id === taskId ? { ...item, title } : item,
+      );
+    }
     if (body.done && task.status === "blocked")
       throw new Error("선행 작업을 먼저 완료하세요.");
-    if (body.done === false)
-      run.progress = invalidateFrom(run.pack, [taskId], run.progress);
-    const previous = run.progress[taskId] ?? { done: false };
-    run.progress[taskId] = {
-      ...previous,
-      ...(body.done !== undefined
-        ? {
-            done: body.done,
-            completedAt: body.done
-              ? previous.completedAt || new Date().toISOString()
-              : undefined,
-          }
-        : {}),
-      ...(body.note !== undefined ? { note: body.note } : {}),
-      ...(body.dueDate !== undefined
-        ? { dueDate: body.dueDate ?? undefined }
-        : {}),
-    };
-    run.updatedAt = new Date().toISOString();
-    store.saveRun(run);
-    res.json(view(run));
+    if (
+      body.done !== undefined ||
+      body.note !== undefined ||
+      body.dueDate !== undefined
+    ) {
+      if (body.done === false)
+        run.progress = invalidateFrom(run.pack, [taskId], run.progress);
+      const previous = run.progress[taskId] ?? { done: false };
+      run.progress[taskId] = {
+        ...previous,
+        ...(body.done !== undefined
+          ? {
+              done: body.done,
+              completedAt: body.done
+                ? previous.completedAt || new Date().toISOString()
+                : undefined,
+            }
+          : {}),
+        ...(body.note !== undefined ? { note: body.note } : {}),
+        ...(body.dueDate !== undefined
+          ? { dueDate: body.dueDate ?? undefined }
+          : {}),
+      };
+    }
+    res.json(saveRunView(run));
+  });
+  app.delete("/api/runs/:id/tasks/:taskId", (req, res) => {
+    const run = runRecord(req.params.id);
+    requireQuickChecklist(run);
+    const tasks = run.pack.tasks.filter(
+      (task) => task.id !== req.params.taskId,
+    );
+    if (tasks.length === run.pack.tasks.length)
+      throw new Error("삭제할 할 일을 찾을 수 없습니다.");
+    run.pack.tasks = tasks;
+    delete run.progress[req.params.taskId];
+    res.json(saveRunView(run));
   });
   app.get("/api/runs/:id/upgrade", (req, res) => {
     const run = runRecord(req.params.id);

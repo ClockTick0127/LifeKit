@@ -4,6 +4,7 @@ export type CloseBehavior = "quit" | "tray";
 declare global {
   interface Window {
     lifeKitDesktop?: {
+      copyText(value: string): Promise<void>;
       saveBackup(): Promise<{ path: string } | null>;
       restoreBackup(): Promise<{ path: string } | null>;
       getCloseBehavior(): Promise<CloseBehavior>;

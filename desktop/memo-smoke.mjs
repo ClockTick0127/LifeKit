@@ -3,14 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { screen } from "electron";
 
-export async function memoSmokeTest({
-  mainWindow,
-  memoWindows,
-  baseURL,
-  userData,
-  getTray,
-  restarted,
-}) {
+function rendererActions() {
   const evaluate = async (window, code) => {
     try {
       return await window.webContents.executeJavaScript(code);
@@ -51,6 +44,101 @@ export async function memoSmokeTest({
       `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes(${JSON.stringify(text)}))`,
       text,
     );
+
+  return { evaluate, waitFor, visible, clickWhenReady, click, findButton };
+}
+
+export async function quickChecklistSmokeTest({ mainWindow, restarted }) {
+  const { evaluate, visible, click, findButton } = rendererActions();
+  const quickName = "주말 체크리스트 검사";
+  const quickTasks =
+    "Array.from(document.querySelectorAll('.task-main b')).map(item => item.textContent)";
+  const fillQuickInput = (selector, value) =>
+    evaluate(
+      mainWindow,
+      `(() => {
+      const input = document.querySelector(${JSON.stringify(selector)});
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`,
+    );
+  await click(mainWindow, ".brand");
+  if (restarted) {
+    await findButton(mainWindow, quickName);
+    await visible(
+      mainWindow,
+      `${quickTasks}.join(',') === '장바구니 챙기기'`,
+      "재시작 후 간편 체크리스트",
+    );
+  } else {
+    await findButton(mainWindow, "새 체크리스트");
+    await visible(
+      mainWindow,
+      "document.activeElement?.id === 'quick-checklist-name'",
+      "빠른 생성 입력 포커스",
+    );
+    await fillQuickInput("#quick-checklist-name", quickName);
+    await fillQuickInput(
+      ".quick-checklist-form input[maxlength='200']",
+      "장보기",
+    );
+    await findButton(mainWindow, "체크리스트 만들기");
+    await visible(
+      mainWindow,
+      `document.querySelector('h1')?.textContent === ${JSON.stringify(quickName)}`,
+      "생성 후 체크리스트 열기",
+    );
+    await fillQuickInput(".quick-task-add input", "우유 사기");
+    await evaluate(
+      mainWindow,
+      "document.querySelector('.quick-task-add').requestSubmit()",
+    );
+    await visible(
+      mainWindow,
+      `${quickTasks}.length === 2`,
+      "목록에 할 일 추가",
+    );
+    await click(mainWindow, ".task-check");
+    await visible(
+      mainWindow,
+      "document.querySelector('.task-check.done') !== null",
+      "간편 할 일 완료",
+    );
+    await fillQuickInput(
+      ".task-detail input[maxlength='200']",
+      "장바구니 챙기기",
+    );
+    await findButton(mainWindow, "할 일 저장");
+    await visible(
+      mainWindow,
+      `(${quickTasks})[0] === '장바구니 챙기기' && document.querySelector('.task-check.done') !== null`,
+      "이름 수정 뒤 완료 유지",
+    );
+    await findButton(mainWindow, "우유 사기");
+    await findButton(mainWindow, "할 일 삭제");
+    await click(mainWindow, ".modal .button.danger");
+    await visible(mainWindow, `${quickTasks}.length === 1`, "간편 할 일 삭제");
+  }
+  assert.equal(
+    await evaluate(
+      mainWindow,
+      "document.querySelector('.task-check.done') !== null",
+    ),
+    true,
+  );
+}
+
+export async function memoSmokeTest({
+  mainWindow,
+  memoWindows,
+  baseURL,
+  userData,
+  getTray,
+  restarted,
+}) {
+  const { evaluate, waitFor, visible, clickWhenReady, click, findButton } =
+    rendererActions();
+  await quickChecklistSmokeTest({ mainWindow, restarted });
 
   await visible(
     mainWindow,
@@ -396,6 +484,7 @@ export async function memoSmokeTest({
   }
 
   return [
+    "quick checklist creation, editing and persistence after restart",
     "isolated preload and frameless collapsed window",
     "expand and collapse with display boundary clamping",
     "checkbox save and prerequisite locks",

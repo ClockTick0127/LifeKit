@@ -4,6 +4,7 @@ import type {
   RunView,
   SourcePage,
   Answers,
+  ChecklistTemplate,
 } from "@lifekit/core";
 import { notifyRunChange } from "./runSync";
 export type Health = {
@@ -79,11 +80,29 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ recordId, name, answers }),
     }),
+  checklistTemplates: () =>
+    request<ChecklistTemplate[]>("/runs/checklist-templates"),
+  createChecklist: (input: {
+    name: string;
+    firstTask?: string;
+    templateId?: string;
+  }) =>
+    request<RunView>("/runs/checklist", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  addChecklistTask: (runId: string, title: string) =>
+    request<RunView>(`/runs/${runId}/tasks`, {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }),
   task: (runId: string, taskId: string, body: unknown) =>
     request<RunView>(`/runs/${runId}/tasks/${taskId}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
+  deleteChecklistTask: (runId: string, taskId: string) =>
+    request<RunView>(`/runs/${runId}/tasks/${taskId}`, { method: "DELETE" }),
   upload: (form: FormData) =>
     request<PackRecord>("/documents", { method: "POST", body: form }),
   import: (pack: unknown) =>

@@ -4,6 +4,8 @@ import {
   Menu,
   Tray,
   dialog,
+  clipboard,
+  ipcMain,
   session,
   shell,
 } from "electron";
@@ -149,6 +151,20 @@ if (!app.requestSingleInstanceLock()) {
           ...preferences,
           preload: path.join(root, "desktop", "preload.cjs"),
         },
+      });
+      ipcMain.handle("lifekit:copy-text", (event, value) => {
+        const frame = event.senderFrame;
+        if (
+          event.sender !== mainWindow.webContents ||
+          !frame ||
+          frame !== mainWindow.webContents.mainFrame ||
+          new URL(frame.url).origin !== backend.url ||
+          typeof value !== "string" ||
+          value.length > 100_000
+        ) {
+          throw new Error("체크리스트를 클립보드에 복사할 수 없습니다.");
+        }
+        clipboard.writeText(value);
       });
       const getCloseBehavior = installDesktopSettings({
         mainWindow,
@@ -303,6 +319,7 @@ if (!app.requestSingleInstanceLock()) {
         if (!memoSmoke) mainWindow.show();
       });
       mainWindow.on("closed", () => {
+        ipcMain.removeHandler("lifekit:copy-text");
         mainWindow = undefined;
         for (const window of BrowserWindow.getAllWindows()) window.close();
       });

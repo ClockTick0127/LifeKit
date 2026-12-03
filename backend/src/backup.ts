@@ -12,12 +12,16 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
-import { validateAnswers, validatePack } from "@lifekit/core";
+import {
+  validateAnswers,
+  validatePack,
+  validateQuickChecklistPack,
+} from "@lifekit/core";
 import { z } from "zod";
 import type { Store } from "./store.js";
 
 const applicationId = 0x4c4b424b; // LKBK
-const formatVersion = 1;
+const formatVersion = 2;
 export const backupExtension = "lifekit-backup";
 export const backupExtensionErrorCode = "BACKUP_INVALID_EXTENSION";
 
@@ -32,6 +36,7 @@ const recordSchema = z.object({
 const runSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1).max(100),
+  kind: z.literal("quick-checklist").optional(),
   pack: z.unknown(),
   answers: z.unknown(),
   progress: z.record(
@@ -65,7 +70,10 @@ function parsePackRecord(body: SQLOutputValue) {
 
 function parseRun(body: SQLOutputValue) {
   const run = runSchema.parse(parseStoredJson(body));
-  const pack = validatePack(run.pack);
+  const pack =
+    run.kind === "quick-checklist"
+      ? validateQuickChecklistPack(run.pack)
+      : validatePack(run.pack);
   return { ...run, pack, answers: validateAnswers(pack, run.answers) };
 }
 
@@ -117,7 +125,8 @@ function inspectBackup(db: DatabaseSync) {
     db.prepare("PRAGMA application_id").get()?.application_id !== applicationId
   )
     throw new Error("LifeKit 백업 파일을 선택해 주세요.");
-  if (db.prepare("PRAGMA user_version").get()?.user_version !== formatVersion)
+  const version = db.prepare("PRAGMA user_version").get()?.user_version;
+  if (version !== 1 && version !== formatVersion)
     throw new Error("이 버전에서 지원하지 않는 백업 형식입니다.");
   try {
     const schema = db.prepare("PRAGMA table_list").all();
@@ -191,7 +200,11 @@ function inspectBackup(db: DatabaseSync) {
       if (
         row.id !== run.id ||
         runIds.has(run.id) ||
-        versions.get(`${pack.id}:${pack.version}`) !== "published" ||
+        (run.kind === "quick-checklist"
+          ? version === 1 ||
+            pack.id !== "checklist-" + run.id ||
+            pack.version !== 1
+          : versions.get(`${pack.id}:${pack.version}`) !== "published") ||
         Object.keys(run.progress).some((id) => !taskIds.has(id))
       )
         throw new Error("Invalid run record");

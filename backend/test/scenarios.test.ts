@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import type { Pack, PackRecord, RunView } from "@lifekit/core";
 import { openStore } from "../src/store.js";
 import { createApp } from "../src/app.js";
+import { createBackup, prepareRestore } from "../src/backup.js";
 
 async function withAPI(
   run: (
@@ -48,6 +49,127 @@ async function withAPI(
     rmSync(resolved, { recursive: true, force: true });
   }
 }
+
+test("간편 체크리스트를 바로 사용하고 제목 변경·삭제 뒤 기록을 백업에서 복원한다", async () =>
+  withAPI(async (request, directory) => {
+    const templates = await request("/runs/checklist-templates");
+    assert.deepEqual(
+      templates.data.map((item: { title: string }) => item.title),
+      ["장보기", "집 청소", "여행 준비물"],
+    );
+    assert.equal(
+      (await request("/runs/checklist", "POST", { name: "장보기" })).status,
+      400,
+    );
+    const created = await request("/runs/checklist", "POST", {
+      name: " 장보기 ",
+      firstTask: " 사과 사기 ",
+    });
+    assert.equal(created.status, 201);
+    const run = created.data as RunView;
+    assert.equal(run.name, "장보기");
+    assert.equal(run.kind, "quick-checklist");
+    assert.equal(run.plan[0].title, "사과 사기");
+    const tasks = `/runs/${run.id}/tasks`;
+    const first = `${tasks}/${run.plan[0].id}`;
+    const progress = { done: true, dueDate: "2026-12-10", note: "두 개" };
+    const checked = await request(first, "PATCH", progress);
+    assert.equal(checked.status, 200);
+    const added = await request(tasks, "POST", { title: "우유 사기" });
+    assert.equal(added.status, 201);
+    const second = `${tasks}/${added.data.plan[1].id}`;
+    const renamed = await request(first, "PATCH", { title: "빨간 사과 사기" });
+    assert.equal(renamed.status, 200);
+    assert.deepEqual(renamed.data.progress, checked.data.progress);
+    assert.equal(renamed.data.plan[0].title, "빨간 사과 사기");
+
+    const removed = await request(second, "DELETE");
+    assert.equal(removed.status, 200);
+    assert.equal(removed.data.total, 1);
+    const templateInput = { name: "장보기 템플릿", templateId: "groceries" };
+    const fromTemplate = await request(
+      "/runs/checklist",
+      "POST",
+      templateInput,
+    );
+    const another = await request("/runs/checklist", "POST", templateInput);
+    assert.equal(fromTemplate.status, 201);
+    assert.equal(another.status, 201);
+    assert.notEqual(fromTemplate.data.plan[0].id, another.data.plan[0].id);
+    await request(
+      `/runs/${fromTemplate.data.id}/tasks/${fromTemplate.data.plan[0].id}`,
+      "PATCH",
+      { done: true },
+    );
+    assert.equal((await request(`/runs/${another.data.id}`)).data.completed, 0);
+    for (const task of another.data.plan) {
+      assert.equal(
+        (await request(`/runs/${another.data.id}/tasks/${task.id}`, "DELETE"))
+          .status,
+        200,
+      );
+    }
+
+    const restarted = openStore(directory);
+    const restored = openStore(path.join(directory, "restored"));
+    try {
+      assert.deepEqual(
+        restarted.getRun(run.id)?.progress,
+        checked.data.progress,
+      );
+      const file = path.join(directory, "checklists.lifekit-backup");
+      createBackup(restarted, file);
+      const backup = prepareRestore(
+        restored,
+        file,
+        path.join(directory, "restored"),
+      );
+      try {
+        assert.equal(backup.summary.runs, 3);
+        backup.restore();
+        assert.deepEqual(restored.getRun(run.id), restarted.getRun(run.id));
+        assert.deepEqual(restored.getRun(another.data.id)?.pack.tasks, []);
+        assert.deepEqual(restored.getRun(another.data.id)?.progress, {});
+      } finally {
+        backup.close();
+      }
+    } finally {
+      restored.db.close();
+      restarted.db.close();
+    }
+  }));
+
+test("간편 체크리스트의 마지막 할 일까지 완료해야 진행률이 100%가 된다", async () =>
+  withAPI(async (request) => {
+    const created = await request("/runs/checklist", "POST", {
+      name: "긴 체크리스트",
+      firstTask: "할 일 1",
+    });
+    assert.equal(created.status, 201);
+    let run = created.data as RunView;
+    const route = `/runs/${run.id}/tasks`;
+    for (let number = 2; number <= 200; number++) {
+      const added = await request(route, "POST", { title: `할 일 ${number}` });
+      assert.equal(added.status, 201);
+      run = added.data;
+    }
+
+    const [remainingTask, ...tasksToComplete] = run.plan;
+    for (const task of tasksToComplete) {
+      const checked = await request(`${route}/${task.id}`, "PATCH", {
+        done: true,
+      });
+      assert.equal(checked.status, 200);
+      run = checked.data;
+    }
+    assert.equal(run.completed, 199);
+    assert.equal(run.percent, 99);
+    const completed = await request(`${route}/${remainingTask.id}`, "PATCH", {
+      done: true,
+    });
+    assert.equal(completed.status, 200);
+    assert.equal(completed.data.percent, 100);
+  }));
 
 test("문서·AI 없이 순서형 상황을 작성하고 반복 실행 기록을 독립 저장한다", async () =>
   withAPI(async (request, directory) => {
@@ -92,6 +214,23 @@ test("문서·AI 없이 순서형 상황을 작성하고 반복 실행 기록을
         answers: {},
       })
     ).data as RunView;
+    assert.equal(
+      (await request(`/runs/${first.id}/tasks`, "POST", { title: "새 작업" }))
+        .status,
+      400,
+    );
+    assert.equal(
+      (await request(`/runs/${first.id}/tasks/folder`, "DELETE")).status,
+      400,
+    );
+    assert.equal(
+      (
+        await request(`/runs/${first.id}/tasks/folder`, "PATCH", {
+          title: "이름 변경",
+        })
+      ).status,
+      400,
+    );
     assert.deepEqual(
       first.plan.map((task) => task.status),
       ["ready", "blocked", "blocked"],

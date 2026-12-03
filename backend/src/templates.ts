@@ -1,4 +1,42 @@
-import { validatePack } from "@lifekit/core";
+import { validatePack, type ChecklistTemplate } from "@lifekit/core";
+
+export const checklistTemplates: ChecklistTemplate[] = [
+  {
+    id: "groceries",
+    title: "장보기",
+    category: "일상생활",
+    tasks: [
+      "냉장고와 식료품 재고 확인하기",
+      "이번 주 먹을 메뉴 정하기",
+      "부족한 식재료와 생활용품 적기",
+      "장바구니 챙기기",
+    ],
+  },
+  {
+    id: "house-cleaning",
+    title: "집 청소",
+    category: "일상생활",
+    tasks: [
+      "환기하기",
+      "바닥과 테이블 위 물건 정리하기",
+      "주방과 욕실 닦기",
+      "먼지를 털고 바닥 청소하기",
+      "쓰레기와 재활용품 정리하기",
+    ],
+  },
+  {
+    id: "travel-packing",
+    title: "여행 준비물",
+    category: "여행",
+    tasks: [
+      "신분증과 필요한 여행 서류 챙기기",
+      "교통편과 숙소 예약 확인하기",
+      "날씨에 맞는 옷과 세면도구 챙기기",
+      "충전기와 필요한 약 챙기기",
+      "짐을 확인하고 출발 시간 맞추기",
+    ],
+  },
+];
 
 // These guides can run without an uploaded document or an AI provider.
 export const scenarioTemplates = [
