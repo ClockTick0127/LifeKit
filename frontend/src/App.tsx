@@ -630,8 +630,7 @@ export default function App() {
                           <p>
                             {run.plan.find((t) => t.status === "ready")
                               ?.title ||
-                              (run.kind === "quick-checklist" &&
-                              run.total === 0
+                              (run.total === 0 && run.percent === 0
                                 ? "할 일을 추가해 보세요."
                                 : run.percent === 100
                                   ? "모든 준비를 마쳤어요. 수고했어요!"
@@ -728,15 +727,13 @@ export default function App() {
                   }
                   onAddTask={(title, onAdded) =>
                     void action(async () => {
-                      updateRun(await api.addChecklistTask(active.id, title));
+                      updateRun(await api.addRunTask(active.id, title));
                       onAdded();
                     })
                   }
                   onDeleteTask={(taskId) =>
                     void action(async () => {
-                      updateRun(
-                        await api.deleteChecklistTask(active.id, taskId),
-                      );
+                      updateRun(await api.deleteRunTask(active.id, taskId));
                     })
                   }
                   onCopyMarkdown={() =>
@@ -1211,13 +1208,16 @@ function RunWorkspace({
     [title, setTitle] = useState(""),
     [note, setNote] = useState(""),
     [dueDate, setDueDate] = useState("");
-  const task =
-    run.plan.find((t) => t.id === selected) ??
-    (quick ? run.plan[0] : undefined);
+  const task = run.plan.find((t) => t.id === selected) ?? run.plan[0];
   const taskId = task?.id;
   const savedTitle = task?.title ?? "";
   const savedNote = taskId ? (run.progress[taskId]?.note ?? "") : "";
-  const savedDueDate = task?.effectiveDueDate ?? "";
+  const savedDueDate = taskId ? (run.progress[taskId]?.dueDate ?? "") : "";
+  const nextTitle = title.trim();
+  const titleChanged = title !== savedTitle && nextTitle !== savedTitle;
+  const canSave =
+    (!titleChanged || nextTitle.length > 0) &&
+    (titleChanged || note !== savedNote || dueDate !== savedDueDate);
   useEffect(() => {
     if (initialTaskId) detailHeading.current?.focus();
   }, [initialTaskId]);
@@ -1226,8 +1226,10 @@ function RunWorkspace({
   }, [taskId, savedTitle]);
   useEffect(() => {
     setNote(savedNote);
+  }, [taskId, savedNote]);
+  useEffect(() => {
     setDueDate(savedDueDate);
-  }, [taskId, savedNote, savedDueDate]);
+  }, [taskId, savedDueDate]);
   const visible = run.plan.filter(
     (t) => filter === "all" || t.status === filter,
   );
@@ -1315,36 +1317,35 @@ function RunWorkspace({
       </div>
       <div className="workspace-grid">
         <section className="checklist-panel panel">
-          {quick && (
-            <form
-              className="quick-task-add"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!newTask.trim()) return;
-                onAddTask(newTask.trim(), () => {
-                  setNewTask("");
-                  if (filter === "done") setFilter("all");
-                });
-              }}
+          <form
+            className="quick-task-add"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!newTask.trim()) return;
+              onAddTask(newTask.trim(), () => {
+                setNewTask("");
+                if (filter === "done" || filter === "blocked") setFilter("all");
+                setView("list");
+              });
+            }}
+          >
+            <input
+              aria-label="새 할 일"
+              placeholder="할 일을 입력하세요"
+              maxLength={200}
+              value={newTask}
+              readOnly={busy}
+              onChange={(event) => setNewTask(event.target.value)}
+              required
+            />
+            <button
+              className="button primary"
+              disabled={busy || !newTask.trim()}
             >
-              <input
-                aria-label="새 할 일"
-                placeholder="할 일을 입력하세요"
-                maxLength={200}
-                value={newTask}
-                readOnly={busy}
-                onChange={(event) => setNewTask(event.target.value)}
-                required
-              />
-              <button
-                className="button primary"
-                disabled={busy || !newTask.trim()}
-              >
-                <Plus size={16} />
-                추가
-              </button>
-            </form>
-          )}
+              <Plus size={16} />
+              추가
+            </button>
+          </form>
           <div className="checklist-toolbar">
             <div className="segmented">
               <button
@@ -1449,13 +1450,13 @@ function RunWorkspace({
               {!visible.length && (
                 <Empty
                   title={
-                    run.total === 0 && quick
+                    run.total === 0
                       ? "할 일이 없어요"
                       : "이 상태의 작업이 없어요"
                   }
                 >
                   <p>
-                    {run.total === 0 && quick
+                    {run.total === 0
                       ? "위 입력란에 할 일을 적어 추가하세요."
                       : "다른 상태를 선택해 보세요."}
                   </p>
@@ -1524,7 +1525,9 @@ function RunWorkspace({
                           <Clock3 size={14} />
                         )}
                         <span>
-                          {run.pack.tasks.find((t) => t.id === id)?.title}
+                          {dep?.title ??
+                            run.taskEdits?.titles[id] ??
+                            run.pack.tasks.find((t) => t.id === id)?.title}
                         </span>
                         <small>
                           {!dep
@@ -1564,30 +1567,26 @@ function RunWorkspace({
                 className="detail-section"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (quick && !title.trim()) return;
+                  if (busy || !canSave) return;
                   onChange(task.id, {
-                    ...(quick && title.trim() !== savedTitle
-                      ? { title: title.trim() }
-                      : {}),
-                    ...(!quick || note !== savedNote ? { note } : {}),
-                    ...(!quick || dueDate !== savedDueDate
+                    ...(titleChanged ? { title: nextTitle } : {}),
+                    ...(note !== savedNote ? { note } : {}),
+                    ...(dueDate !== savedDueDate
                       ? { dueDate: dueDate || null }
                       : {}),
                   });
                 }}
               >
-                {quick && (
-                  <label className="field">
-                    <span>할 일 이름</span>
-                    <input
-                      value={title}
-                      required
-                      maxLength={200}
-                      readOnly={busy}
-                      onChange={(event) => setTitle(event.target.value)}
-                    />
-                  </label>
-                )}
+                <label className="field">
+                  <span>할 일 이름</span>
+                  <input
+                    value={title}
+                    required={titleChanged}
+                    maxLength={200}
+                    readOnly={busy}
+                    onChange={(event) => setTitle(event.target.value)}
+                  />
+                </label>
                 <label className="field">
                   <span>
                     <CalendarDays size={14} />
@@ -1599,6 +1598,9 @@ function RunWorkspace({
                     readOnly={busy}
                     onChange={(e) => setDueDate(e.target.value)}
                   />
+                  {task.dueDate && (
+                    <small>가이드 마감일 {dateLabel(task.dueDate, true)}</small>
+                  )}
                 </label>
                 <label className="field">
                   <span>메모</span>
@@ -1613,17 +1615,9 @@ function RunWorkspace({
                 </label>
                 <button
                   className="button secondary full"
-                  disabled={
-                    busy ||
-                    (quick &&
-                      (!title.trim() ||
-                        (title.trim() === savedTitle &&
-                          note === savedNote &&
-                          dueDate === savedDueDate)))
-                  }
+                  disabled={busy || !canSave}
                 >
-                  <Save size={15} />
-                  {quick ? "할 일 저장" : "날짜·메모 저장"}
+                  <Save size={15} />할 일 저장
                 </button>
               </form>
               <button
@@ -1651,23 +1645,17 @@ function RunWorkspace({
                   완료를 취소하면 후속 작업도 다시 확인 상태가 됩니다.
                 </p>
               )}
-              {quick && (
-                <button
-                  className="button secondary full"
-                  disabled={busy}
-                  onClick={() => setDeleteTask(task)}
-                >
-                  <Trash2 size={16} />할 일 삭제
-                </button>
-              )}
+              <button
+                className="button secondary full"
+                disabled={busy}
+                onClick={() => setDeleteTask(task)}
+              >
+                <Trash2 size={16} />할 일 삭제
+              </button>
             </>
           ) : (
             <Empty title="작업을 선택하세요">
-              <p>
-                {quick
-                  ? "할 일을 선택하면 이름, 날짜와 메모를 편집할 수 있어요."
-                  : "작업별 안내와 원문을 확인할 수 있어요."}
-              </p>
+              <p>할 일을 선택하면 이름, 날짜와 메모를 편집할 수 있어요.</p>
             </Empty>
           )}
         </aside>
@@ -1675,8 +1663,8 @@ function RunWorkspace({
       {deleteTask && (
         <Modal title="할 일 삭제" onClose={() => setDeleteTask(null)}>
           <p>
-            ‘{deleteTask.title}’을 목록에서 삭제할까요? 이 할 일의 완료 기록과
-            메모도 삭제됩니다.
+            이 실행에서 ‘{deleteTask.title}’을 삭제할까요? 이 할 일의 완료
+            기록과 메모도 삭제됩니다.
           </p>
           <div className="button-group">
             <button

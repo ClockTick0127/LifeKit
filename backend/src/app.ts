@@ -12,6 +12,7 @@ import {
   invalidateFrom,
   migrateProgress,
   diffPacks,
+  runPack,
   type Run,
   type RunView,
 } from "@lifekit/core";
@@ -46,6 +47,8 @@ const checklistTask = (title: string) => ({
   title,
   section: "할 일",
 });
+const editGuideTasks = (run: Run) =>
+  (run.taskEdits ??= { added: [], titles: {}, deleted: [] });
 
 export function createApp(
   store: Store,
@@ -143,12 +146,8 @@ export function createApp(
     if (!run) throw new Error("진행 기록을 찾을 수 없습니다.");
     return run;
   };
-  const requireQuickChecklist = (run: Run) => {
-    if (run.kind !== "quick-checklist")
-      throw new Error("간편 체크리스트에서만 할 일을 직접 편집할 수 있습니다.");
-  };
   const view = (run: Run): RunView => {
-    const plan = buildPlan(run.pack, run.answers, run.progress);
+    const plan = buildPlan(runPack(run), run.answers, run.progress);
     const total = plan.length;
     const completed = plan.filter((t) => t.status === "done").length;
     return {
@@ -157,7 +156,8 @@ export function createApp(
       completed,
       total,
       percent:
-        total === 0 && run.kind === "quick-checklist"
+        total === 0 &&
+        (run.kind === "quick-checklist" || run.taskEdits?.deleted.length)
           ? 0
           : completed === total
             ? 100
@@ -397,12 +397,21 @@ export function createApp(
   );
   app.post("/api/runs/:id/tasks", (req, res) => {
     const run = runRecord(req.params.id);
-    requireQuickChecklist(run);
     const { title } = z.object({ title: checklistTaskTitle }).parse(req.body);
-    run.pack = validateQuickChecklistPack({
-      ...run.pack,
-      tasks: [...run.pack.tasks, checklistTask(title)],
-    });
+    const task = checklistTask(title);
+    if (run.kind === "quick-checklist") {
+      run.pack = validateQuickChecklistPack({
+        ...run.pack,
+        tasks: [...run.pack.tasks, task],
+      });
+    } else {
+      const added = editGuideTasks(run).added;
+      if (added.length >= 200)
+        throw new Error(
+          "한 실행에 할 일을 최대 200개까지 직접 추가할 수 있습니다.",
+        );
+      added.push({ id: task.id, title });
+    }
     res.status(201).json(saveRunView(run));
   });
   app.patch("/api/runs/:id/tasks/:taskId", (req, res) => {
@@ -416,26 +425,37 @@ export function createApp(
       .parse(req.body);
     const run = runRecord(req.params.id),
       taskId = req.params.taskId;
-    const task = buildPlan(run.pack, run.answers, run.progress).find(
+    const pack = runPack(run);
+    const task = buildPlan(pack, run.answers, run.progress).find(
       (t) => t.id === taskId,
     );
     if (!task) throw new Error("이 절차에 해당하는 작업이 없습니다.");
-    if (body.title !== undefined) {
-      requireQuickChecklist(run);
-      const title = body.title;
-      run.pack.tasks = run.pack.tasks.map((item) =>
-        item.id === taskId ? { ...item, title } : item,
-      );
-    }
     if (body.done && task.status === "blocked")
       throw new Error("선행 작업을 먼저 완료하세요.");
+    const { title } = body;
+    if (title !== undefined && title !== task.title) {
+      if (run.kind === "quick-checklist") {
+        run.pack.tasks = run.pack.tasks.map((item) =>
+          item.id === taskId ? { ...item, title } : item,
+        );
+      } else {
+        const edits = editGuideTasks(run);
+        const added = edits.added.find((item) => item.id === taskId);
+        if (added) added.title = title;
+        else if (
+          run.pack.tasks.find((item) => item.id === taskId)?.title === title
+        )
+          delete edits.titles[taskId];
+        else edits.titles[taskId] = title;
+      }
+    }
     if (
       body.done !== undefined ||
       body.note !== undefined ||
       body.dueDate !== undefined
     ) {
       if (body.done === false)
-        run.progress = invalidateFrom(run.pack, [taskId], run.progress);
+        run.progress = invalidateFrom(pack, [taskId], run.progress);
       const previous = run.progress[taskId] ?? { done: false };
       run.progress[taskId] = {
         ...previous,
@@ -457,14 +477,23 @@ export function createApp(
   });
   app.delete("/api/runs/:id/tasks/:taskId", (req, res) => {
     const run = runRecord(req.params.id);
-    requireQuickChecklist(run);
-    const tasks = run.pack.tasks.filter(
-      (task) => task.id !== req.params.taskId,
-    );
-    if (tasks.length === run.pack.tasks.length)
+    const { taskId } = req.params;
+    if (
+      !buildPlan(runPack(run), run.answers).some((task) => task.id === taskId)
+    )
       throw new Error("삭제할 할 일을 찾을 수 없습니다.");
-    run.pack.tasks = tasks;
-    delete run.progress[req.params.taskId];
+    if (run.kind === "quick-checklist") {
+      run.pack.tasks = run.pack.tasks.filter((task) => task.id !== taskId);
+    } else {
+      const edits = editGuideTasks(run);
+      if (run.pack.tasks.some((task) => task.id === taskId)) {
+        edits.deleted.push(taskId);
+        delete edits.titles[taskId];
+      } else {
+        edits.added = edits.added.filter((task) => task.id !== taskId);
+      }
+    }
+    delete run.progress[taskId];
     res.json(saveRunView(run));
   });
   app.get("/api/runs/:id/upgrade", (req, res) => {
@@ -495,24 +524,33 @@ export function createApp(
       record.pack,
       req.body.answers ?? run.answers,
     );
-    const progress = migrateProgress(
-      run.pack,
-      record.pack,
-      run.progress,
-      answers,
-    );
-    const ids = new Set(buildPlan(record.pack, answers).map((t) => t.id));
-    const next = {
+    const next: Run = {
       ...run,
       pack: record.pack,
       answers,
-      progress: Object.fromEntries(
-        Object.entries(progress).filter(([id]) => ids.has(id)),
-      ),
-      updatedAt: new Date().toISOString(),
     };
-    store.saveRun(next);
-    res.json(view(next));
+    if (run.taskEdits) {
+      const ids = new Set(record.pack.tasks.map((task) => task.id));
+      if (run.taskEdits.added.some((task) => ids.has(task.id)))
+        throw new Error("새 가이드와 직접 추가한 할 일의 ID가 겹칩니다.");
+      next.taskEdits = {
+        ...run.taskEdits,
+        titles: Object.fromEntries(
+          Object.entries(run.taskEdits.titles).filter(([id]) => ids.has(id)),
+        ),
+        deleted: run.taskEdits.deleted.filter((id) => ids.has(id)),
+      };
+    }
+    const updatedPack = runPack(next);
+    const changedTaskIds = diffPacks(run.pack, next.pack).changed.map(
+      (task) => task.id,
+    );
+    next.progress = invalidateFrom(
+      updatedPack,
+      changedTaskIds,
+      migrateProgress(runPack(run), updatedPack, run.progress, answers),
+    );
+    res.json(saveRunView(next));
   });
   app.use("/api", (_req, res) =>
     res.status(404).json({ error: "API 경로를 찾을 수 없습니다." }),

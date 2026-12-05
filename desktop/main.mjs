@@ -160,7 +160,7 @@ if (!app.requestSingleInstanceLock()) {
           frame !== mainWindow.webContents.mainFrame ||
           new URL(frame.url).origin !== backend.url ||
           typeof value !== "string" ||
-          value.length > 100_000
+          value.length > 170_000
         ) {
           throw new Error("체크리스트를 클립보드에 복사할 수 없습니다.");
         }

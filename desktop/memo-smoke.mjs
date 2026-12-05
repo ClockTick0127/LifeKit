@@ -319,7 +319,7 @@ export async function memoSmokeTest({
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`,
   );
-  await findButton(mainWindow, "날짜·메모 저장");
+  await findButton(mainWindow, "할 일 저장");
   await waitFor(
     async () =>
       (await request(`/runs/${currentRun.id}`)).progress[firstTaskId]
@@ -328,7 +328,7 @@ export async function memoSmokeTest({
   );
   await visible(
     mainWindow,
-    "[...document.querySelectorAll('.task-detail button')].some(b => b.textContent.includes('날짜·메모 저장') && !b.disabled)",
+    "document.querySelector('.busy-indicator') === null",
     "날짜 저장 완료",
   );
   await releaseRunsRead();

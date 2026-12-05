@@ -72,6 +72,12 @@ const QuickChecklistPackSchema = PackSchema.extend({
 );
 export type Pack = z.infer<typeof PackSchema>;
 export type Task = Pack["tasks"][number];
+export const RunTaskEditsSchema = z.object({
+  added: z.array(TaskSchema.pick({ id: true, title: true })).max(200),
+  titles: z.record(id, TaskSchema.shape.title),
+  deleted: z.array(id).max(200),
+});
+export type RunTaskEdits = z.infer<typeof RunTaskEditsSchema>;
 export type Answers = Record<string, string | boolean>;
 export type Progress = Record<
   string,
@@ -97,6 +103,7 @@ export type Run = {
   pack: Pack;
   answers: Answers;
   progress: Progress;
+  taskEdits?: RunTaskEdits;
   createdAt: string;
   updatedAt: string;
 };
@@ -201,6 +208,48 @@ export function eligibleTasks(pack: Pack, answers: Answers): Task[] {
         : answers[rule.questionId] !== rule.value,
     ),
   );
+}
+
+export function runPack({
+  pack,
+  taskEdits,
+  answers,
+}: Pick<Run, "pack" | "taskEdits" | "answers">): Pack {
+  if (!taskEdits) return pack;
+  const deleted = new Set(taskEdits.deleted);
+  const eligible = new Map(
+    eligibleTasks(pack, answers).map((task) => [task.id, task]),
+  );
+  const replacements = new Map<string, string[]>();
+  const remainingPrerequisites = (id: string): string[] => {
+    if (!deleted.has(id)) return [id];
+    const cached = replacements.get(id);
+    if (cached) return cached;
+    const prerequisites = [
+      ...new Set(
+        (eligible.get(id)?.dependsOn ?? []).flatMap(remainingPrerequisites),
+      ),
+    ];
+    replacements.set(id, prerequisites);
+    return prerequisites;
+  };
+  return {
+    ...pack,
+    tasks: [
+      ...pack.tasks
+        .filter((task) => !deleted.has(task.id))
+        .map((task) => ({
+          ...task,
+          title: taskEdits.titles[task.id] ?? task.title,
+          dependsOn: deleted.size
+            ? [...new Set(task.dependsOn.flatMap(remainingPrerequisites))]
+            : task.dependsOn,
+        })),
+      ...taskEdits.added.map((task) =>
+        TaskSchema.parse({ ...task, section: "할 일" }),
+      ),
+    ],
+  };
 }
 
 export function buildPlan(

@@ -16,12 +16,13 @@ import {
   validateAnswers,
   validatePack,
   validateQuickChecklistPack,
+  RunTaskEditsSchema,
 } from "@lifekit/core";
 import { z } from "zod";
 import type { Store } from "./store.js";
 
 const applicationId = 0x4c4b424b; // LKBK
-const formatVersion = 2;
+const formatVersion = 3;
 export const backupExtension = "lifekit-backup";
 export const backupExtensionErrorCode = "BACKUP_INVALID_EXTENSION";
 
@@ -39,6 +40,7 @@ const runSchema = z.object({
   kind: z.literal("quick-checklist").optional(),
   pack: z.unknown(),
   answers: z.unknown(),
+  taskEdits: RunTaskEditsSchema.optional(),
   progress: z.record(
     z.string(),
     z.object({
@@ -126,7 +128,7 @@ function inspectBackup(db: DatabaseSync) {
   )
     throw new Error("LifeKit 백업 파일을 선택해 주세요.");
   const version = db.prepare("PRAGMA user_version").get()?.user_version;
-  if (version !== 1 && version !== formatVersion)
+  if (version !== 1 && version !== 2 && version !== formatVersion)
     throw new Error("이 버전에서 지원하지 않는 백업 형식입니다.");
   try {
     const schema = db.prepare("PRAGMA table_list").all();
@@ -195,8 +197,27 @@ function inspectBackup(db: DatabaseSync) {
     const runIds = new Set<string>();
     for (const row of db.prepare(selectRuns).iterate()) {
       const run = parseRun(row.body);
-      const { pack } = run;
+      const { pack, taskEdits } = run;
       const taskIds = new Set(pack.tasks.map((task) => task.id));
+      if (taskEdits) {
+        const { added, titles, deleted } = taskEdits;
+        const deletedIds = new Set(deleted);
+        const addedIds = new Set(added.map((task) => task.id));
+        if (
+          version < 3 ||
+          run.kind === "quick-checklist" ||
+          deletedIds.size !== deleted.length ||
+          addedIds.size !== added.length ||
+          deleted.some((id) => !taskIds.has(id)) ||
+          Object.keys(titles).some(
+            (id) => !taskIds.has(id) || deletedIds.has(id),
+          ) ||
+          added.some((task) => taskIds.has(task.id))
+        )
+          throw new Error("Invalid run task edits");
+        for (const id of deleted) taskIds.delete(id);
+        for (const id of addedIds) taskIds.add(id);
+      }
       if (
         row.id !== run.id ||
         runIds.has(run.id) ||

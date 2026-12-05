@@ -91,7 +91,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
-  addChecklistTask: (runId: string, title: string) =>
+  addRunTask: (runId: string, title: string) =>
     request<RunView>(`/runs/${runId}/tasks`, {
       method: "POST",
       body: JSON.stringify({ title }),
@@ -101,7 +101,7 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
-  deleteChecklistTask: (runId: string, taskId: string) =>
+  deleteRunTask: (runId: string, taskId: string) =>
     request<RunView>(`/runs/${runId}/tasks/${taskId}`, { method: "DELETE" }),
   upload: (form: FormData) =>
     request<PackRecord>("/documents", { method: "POST", body: form }),

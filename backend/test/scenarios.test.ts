@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Pack, PackRecord, RunView } from "@lifekit/core";
@@ -119,6 +120,9 @@ test("간편 체크리스트를 바로 사용하고 제목 변경·삭제 뒤 �
       );
       const file = path.join(directory, "checklists.lifekit-backup");
       createBackup(restarted, file);
+      const oldBackup = new DatabaseSync(file);
+      oldBackup.exec("PRAGMA user_version = 2");
+      oldBackup.close();
       const backup = prepareRestore(
         restored,
         file,
@@ -171,7 +175,7 @@ test("간편 체크리스트의 마지막 할 일까지 완료해야 진행률�
     assert.equal(completed.data.percent, 100);
   }));
 
-test("문서·AI 없이 순서형 상황을 작성하고 반복 실행 기록을 독립 저장한다", async () =>
+test("가이드 실행을 편집해도 원본, 다른 실행, 남은 선행 작업이 유지된다", async () =>
   withAPI(async (request, directory) => {
     const created = await request("/packs", "POST", {
       schemaVersion: 1,
@@ -182,7 +186,7 @@ test("문서·AI 없이 순서형 상황을 작성하고 반복 실행 기록을
       executionMode: "ordered",
       questions: [],
       tasks: [
-        { id: "folder", title: "폴더 열기" },
+        { id: "folder", title: "폴더 열기", dueDate: "2026-12-09" },
         { id: "backend", title: "백엔드 실행", dependsOn: ["folder"] },
         { id: "frontend", title: "프론트 실행", dependsOn: ["backend"] },
       ],
@@ -214,23 +218,6 @@ test("문서·AI 없이 순서형 상황을 작성하고 반복 실행 기록을
         answers: {},
       })
     ).data as RunView;
-    assert.equal(
-      (await request(`/runs/${first.id}/tasks`, "POST", { title: "새 작업" }))
-        .status,
-      400,
-    );
-    assert.equal(
-      (await request(`/runs/${first.id}/tasks/folder`, "DELETE")).status,
-      400,
-    );
-    assert.equal(
-      (
-        await request(`/runs/${first.id}/tasks/folder`, "PATCH", {
-          title: "이름 변경",
-        })
-      ).status,
-      400,
-    );
     assert.deepEqual(
       first.plan.map((task) => task.status),
       ["ready", "blocked", "blocked"],
@@ -243,10 +230,48 @@ test("문서·AI 없이 순서형 상황을 작성하고 반복 실행 기록을
       ).status,
       400,
     );
-    const progressed = (
-      await request(`/runs/${first.id}/tasks/folder`, "PATCH", { done: true })
-    ).data as RunView;
-    assert.equal(progressed.plan[1].status, "ready");
+    const runRoute = `/runs/${first.id}`;
+    const tasksRoute = `${runRoute}/tasks`;
+    const added = await request(tasksRoute, "POST", { title: "새 작업" });
+    assert.equal(added.status, 201);
+    const newTask = (added.data as RunView).plan.at(-1)!;
+    assert.equal(newTask.title, "새 작업");
+    assert.equal(newTask.status, "ready");
+    const skipped = await request(`${tasksRoute}/backend`, "DELETE");
+    assert.equal(skipped.status, 200);
+    assert.deepEqual(skipped.data.plan[1].dependsOn, ["folder"]);
+    assert.equal(skipped.data.plan[1].status, "blocked");
+
+    const folder = `${tasksRoute}/folder`;
+    const metadata = { note: "테스트용 폴더", dueDate: "2026-12-10" };
+    const progressed = await request(folder, "PATCH", {
+      ...metadata,
+      done: true,
+    });
+    assert.equal(progressed.status, 200);
+    const renamed = await request(folder, "PATCH", {
+      title: "내 작업 폴더 열기",
+    });
+    assert.equal(renamed.status, 200);
+    assert.deepEqual(
+      renamed.data.progress.folder,
+      progressed.data.progress.folder,
+    );
+    assert.equal(renamed.data.plan[0].title, "내 작업 폴더 열기");
+    assert.equal(renamed.data.plan[1].status, "ready");
+    await request(`${tasksRoute}/frontend`, "PATCH", { done: true });
+    const reopened = await request(folder, "PATCH", {
+      done: false,
+      dueDate: null,
+    });
+    assert.equal(reopened.data.plan[1].status, "blocked");
+    assert.equal(reopened.data.progress.folder.note, metadata.note);
+    assert.equal(reopened.data.plan[0].effectiveDueDate, "2026-12-09");
+    await request(folder, "PATCH", { done: true });
+    await request(`${tasksRoute}/${newTask.id}`, "PATCH", {
+      title: "내 검사",
+      done: true,
+    });
     const second = (
       await request("/runs", "POST", {
         recordId: record.recordId,
@@ -256,9 +281,61 @@ test("문서·AI 없이 순서형 상황을 작성하고 반복 실행 기록을
     ).data as RunView;
     assert.notEqual(first.id, second.id);
     assert.equal(second.completed, 0);
-    assert.equal((await request(`/runs/${first.id}`)).data.completed, 1);
+    assert.deepEqual(
+      second.plan.map((task) => task.title),
+      record.pack.tasks.map((task) => task.title),
+    );
+    const revision = (await request(`/packs/${record.recordId}/revise`, "POST"))
+      .data as PackRecord;
+    assert.equal(
+      (await request(`/packs/${revision.recordId}/publish`, "POST")).status,
+      200,
+    );
+    const updated = await request(`${runRoute}/upgrade`, "POST", {
+      recordId: revision.recordId,
+    });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.data.pack.version, 2);
+    assert.equal(updated.data.completed, 2);
+    assert.deepEqual(
+      (updated.data as RunView).plan.map((task) => task.title),
+      ["내 작업 폴더 열기", "프론트 실행", "내 검사"],
+    );
+    assert.equal(
+      (await request(`${tasksRoute}/frontend`, "PATCH", { done: true })).status,
+      200,
+    );
+    const renamedRevision = (
+      await request(`/packs/${revision.recordId}/revise`, "POST")
+    ).data as PackRecord;
+    const renamedRevisionRoute = `/packs/${renamedRevision.recordId}`;
+    assert.equal(
+      (
+        await request(renamedRevisionRoute, "PUT", {
+          ...renamedRevision.pack,
+          tasks: renamedRevision.pack.tasks.map((task) =>
+            task.id === "folder" ? { ...task, title: "새 폴더로 이동" } : task,
+          ),
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (await request(`${renamedRevisionRoute}/publish`, "POST")).status,
+      200,
+    );
+    const rechecked = await request(`${runRoute}/upgrade`, "POST", {
+      recordId: renamedRevision.recordId,
+    });
+    assert.equal(rechecked.status, 200);
+    assert.equal(rechecked.data.plan[0].title, "내 작업 폴더 열기");
+    assert.deepEqual(
+      (rechecked.data as RunView).plan.map((task) => task.status),
+      ["ready", "blocked", "done"],
+    );
+    assert.equal(rechecked.data.progress.folder.note, metadata.note);
     const restarted = openStore(directory);
-    assert.equal(restarted.getRun(first.id)?.progress.folder.done, true);
+    assert.equal(restarted.getRun(first.id)?.progress.folder.done, false);
     assert.equal(restarted.getRun(second.id)?.name, "화요일 실행");
     assert.equal(
       restarted.packs().filter((p) => p.pack.id === "development-server")
@@ -266,7 +343,22 @@ test("문서·AI 없이 순서형 상황을 작성하고 반복 실행 기록을
       1,
     );
     assert.ok(restarted.getPack(record.recordId));
-    restarted.db.close();
+    const destination = path.join(directory, "restored-guide");
+    const restored = openStore(destination);
+    try {
+      const backupPath = path.join(directory, "guide-edits.lifekit-backup");
+      createBackup(restarted, backupPath);
+      const backup = prepareRestore(restored, backupPath, destination);
+      try {
+        backup.restore();
+        assert.deepEqual(restored.getRun(first.id), restarted.getRun(first.id));
+      } finally {
+        backup.close();
+      }
+    } finally {
+      restored.db.close();
+      restarted.db.close();
+    }
   }));
 
 test("지원 서류는 조건별 목록을 구성하고 원하는 순서로 제출 완료 처리한다", async () =>
